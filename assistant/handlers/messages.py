@@ -1,0 +1,89 @@
+"""The main text message handler."""
+import logging
+from datetime import datetime
+
+from telegram import Update
+from telegram.ext import ContextTypes
+
+from ..access import chat_is_allowed, prune_rate_limits, rate_limit_buckets
+from ..agent import run_turn
+from ..config import settings
+from ..formatting import TypingAction
+from ..history import get_history
+from ..prompts import system_prompt
+from .confirm import handle_text_confirmation
+
+logger = logging.getLogger(__name__)
+
+
+async def is_addressed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """In groups the bot only answers on mention or reply to its own message."""
+    message = update.message
+    bot_me = context.bot_data.get('bot_me')
+    if not bot_me:
+        bot_me = await context.bot.get_me()
+        context.bot_data['bot_me'] = bot_me
+
+    if message.reply_to_message and message.reply_to_message.from_user:
+        if message.reply_to_message.from_user.id == bot_me.id:
+            return True
+
+    for entity in message.entities or []:
+        if entity.type == "mention":
+            mention = message.text[entity.offset:entity.offset + entity.length]
+            if mention.lstrip('@').lower() == (bot_me.username or '').lower():
+                return True
+        elif entity.type == "text_mention" and entity.user and entity.user.id == bot_me.id:
+            return True
+
+    logger.info('Message in chat %s is not addressed to the bot', update.effective_chat.id)
+    return False
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.message
+    if not message or not message.text or not update.effective_user:
+        return
+
+    # After a restart Telegram redelivers the backlog; answering hours-old
+    # questions is worse than staying quiet.
+    if message.date:
+        age = (datetime.now(message.date.tzinfo) - message.date).total_seconds()
+        if age > settings.max_message_age:
+            logger.info('Skipping stale message (age %.0fs)', age)
+            return
+
+    chat_id = update.effective_chat.id
+    user_id = update.effective_user.id
+    text = message.text.strip()
+
+    logger.info('Message from %s in %s: %.60s', user_id, chat_id, text)
+
+    if not await chat_is_allowed(chat_id, context.bot, user_id):
+        logger.info('Chat %s not allowed for user %s', chat_id, user_id)
+        return
+
+    if await handle_text_confirmation(update, context, user_id, chat_id):
+        return
+
+    # Checked before the rate limit: group chatter aimed at other people must
+    # not burn through the sender's quota.
+    if chat_id != user_id and not await is_addressed(update, context):
+        return
+
+    if not rate_limit_buckets[user_id].allow():
+        logger.warning('Rate limit exceeded for user %s', user_id)
+        await message.reply_text("Слишком много запросов. Попробуйте позже.")
+        return
+    prune_rate_limits()
+
+    history = get_history(context, user_id)
+    if not history:
+        history.append({
+            "role": "system",
+            "content": system_prompt(can_use_tools=user_id in settings.authorized_users),
+        })
+    history.append({"role": "user", "content": text})
+
+    async with TypingAction(context.bot, chat_id):
+        await run_turn(message, context, history, user_id, chat_id)

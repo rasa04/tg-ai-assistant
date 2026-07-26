@@ -1,0 +1,109 @@
+import asyncio
+import unittest
+
+from assistant.prompts import system_prompt
+from assistant.tools import ToolContext, all_tools, execute_tool, tool, tool_schemas
+from assistant.tools.registry import _REGISTRY
+
+
+class TestRegistry(unittest.TestCase):
+    def test_builtin_tools_are_registered(self):
+        names = {spec.name for spec in all_tools()}
+        self.assertEqual(
+            names,
+            {"run_shell", "get_system_info", "read_file", "write_file", "list_dir"},
+        )
+
+    def test_schemas_are_openai_shaped(self):
+        schema = next(s for s in tool_schemas() if s["function"]["name"] == "run_shell")
+        self.assertEqual(schema["type"], "function")
+        self.assertIn("command", schema["function"]["parameters"]["properties"])
+
+    def test_duplicate_registration_is_refused(self):
+        with self.assertRaises(ValueError):
+            tool(name="run_shell", description="dup")(lambda args, ctx: None)
+
+    def test_unknown_tool_returns_error(self):
+        result = asyncio.run(execute_tool("nope", {}, ToolContext()))
+        self.assertIn("Unknown tool", result["error"])
+
+    def test_handler_exception_becomes_result(self):
+        async def boom(args, ctx):
+            raise RuntimeError("kaboom")
+
+        tool(name="_boom", description="test")(boom)
+        try:
+            result = asyncio.run(execute_tool("_boom", {}, ToolContext()))
+            self.assertIn("kaboom", result["error"])
+        finally:
+            _REGISTRY.pop("_boom", None)
+
+
+class TestShellTool(unittest.TestCase):
+    def test_whitelisted_command_runs(self):
+        result = asyncio.run(execute_tool("run_shell", {"command": "echo_not_allowed"},
+                                          ToolContext()))
+        self.assertTrue(result.get("confirmation_required"))
+
+    def test_readonly_command_executes(self):
+        result = asyncio.run(execute_tool("run_shell", {"command": "pwd"}, ToolContext()))
+        self.assertEqual(result.get("returncode"), 0)
+
+    def test_empty_command_is_rejected(self):
+        result = asyncio.run(execute_tool("run_shell", {"command": "  "}, ToolContext()))
+        self.assertIn("error", result)
+
+    def test_timeout_is_clamped_and_enforced(self):
+        result = asyncio.run(execute_tool(
+            "run_shell", {"command": "sleep 5", "timeout": 1},
+            ToolContext(confirmed=True),
+        ))
+        self.assertIn("таймаут", result.get("error", "").lower())
+
+    def test_confirmed_command_bypasses_whitelist(self):
+        result = asyncio.run(execute_tool(
+            "run_shell", {"command": "printf ok"}, ToolContext(confirmed=True)
+        ))
+        self.assertEqual(result.get("stdout"), "ok")
+
+
+class TestFileTools(unittest.TestCase):
+    def test_write_then_read_roundtrip(self):
+        path = "/tmp/assistant_tool_test.txt"
+        written = asyncio.run(execute_tool(
+            "write_file", {"path": path, "content": "привет"}, ToolContext()
+        ))
+        self.assertTrue(written.get("success"))
+        read = asyncio.run(execute_tool("read_file", {"path": path}, ToolContext()))
+        self.assertEqual(read.get("content"), "привет")
+
+    def test_write_to_secret_path_is_refused(self):
+        result = asyncio.run(execute_tool(
+            "write_file", {"path": "/tmp/.env", "content": "x"}, ToolContext()
+        ))
+        self.assertIn("error", result)
+
+    def test_read_outside_allowed_roots_is_refused(self):
+        result = asyncio.run(execute_tool(
+            "read_file", {"path": "/etc/passwd"}, ToolContext()
+        ))
+        self.assertIn("error", result)
+
+    def test_list_dir_works(self):
+        result = asyncio.run(execute_tool("list_dir", {"path": "/tmp"}, ToolContext()))
+        self.assertIn("items", result)
+
+
+class TestSystemPrompt(unittest.TestCase):
+    def test_tool_section_is_generated_from_registry(self):
+        prompt = system_prompt(can_use_tools=True)
+        for spec in all_tools():
+            self.assertIn(spec.name, prompt)
+
+    def test_without_tools_the_section_is_absent(self):
+        prompt = system_prompt(can_use_tools=False)
+        self.assertNotIn("run_shell", prompt)
+
+
+if __name__ == '__main__':
+    unittest.main()

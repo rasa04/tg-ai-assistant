@@ -1,0 +1,93 @@
+"""Conversation history.
+
+Messages use the OpenAI shape (`role`/`content`/`tool_calls`/`tool_call_id`)
+as the common denominator between providers. Keys prefixed with `_` are
+internal bookkeeping and are stripped before anything is sent to an API.
+"""
+import json
+import logging
+from typing import Any, Dict, List
+
+from .config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def get_history(context, user_id: int) -> List[dict]:
+    """History is scoped to (chat, user) so it never leaks between chats."""
+    histories = context.chat_data.setdefault('histories', {})
+    return histories.setdefault(user_id, [])
+
+
+def public_messages(messages: List[dict]) -> List[dict]:
+    """Strips internal bookkeeping keys before sending history to an API."""
+    return [{k: v for k, v in m.items() if not k.startswith('_')} for m in messages]
+
+
+def assistant_message(
+    text: str, provider: str, raw: Any = None, tool_calls: List[dict] | None = None
+) -> dict:
+    message: Dict[str, Any] = {
+        "role": "assistant",
+        "content": text,
+        "_raw": raw,
+        "_provider": provider,
+    }
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+    return message
+
+
+def tool_result_message(call: dict, result: dict) -> dict:
+    return {
+        "role": "tool",
+        "tool_call_id": call["id"],
+        "name": call["function"]["name"],
+        "content": json.dumps(result, ensure_ascii=False),
+    }
+
+
+def drop_incomplete_tool_blocks(messages: List[dict]) -> List[dict]:
+    """Removes assistant tool_calls whose results are missing, plus orphaned
+    tool messages. Both are rejected by the provider APIs."""
+    out: List[dict] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+
+        if message.get("role") == "assistant" and message.get("tool_calls"):
+            end = index + 1
+            answered = set()
+            while end < len(messages) and messages[end].get("role") == "tool":
+                answered.add(messages[end].get("tool_call_id"))
+                end += 1
+            if {call["id"] for call in message["tool_calls"]} <= answered:
+                out.append(message)
+                out.extend(messages[index + 1:end])
+            index = end
+        elif message.get("role") == "tool":
+            index += 1
+        else:
+            out.append(message)
+            index += 1
+
+    return out
+
+
+def prepare_history(history: List[dict]) -> None:
+    """Makes history safe to send: trims to the window, keeps the system
+    prompt and drops tool blocks the provider APIs would reject.
+
+    The cleanup is unconditional rather than only on overflow: a denied or
+    interrupted confirmation can orphan a tool message in a short history too,
+    and Cerebras answers those with 400 wrong_api_format.
+    """
+    system = history[0] if history and history[0].get("role") == "system" else None
+    body = history[1:] if system else list(history)
+
+    if len(history) > settings.max_history_messages:
+        keep = settings.max_history_messages - (1 if system else 0)
+        body = body[-keep:]
+
+    body = drop_incomplete_tool_blocks(body)
+    history[:] = ([system] if system else []) + body
