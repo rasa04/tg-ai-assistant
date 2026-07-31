@@ -27,8 +27,11 @@ async def media_to_text(message, providers: dict) -> Optional[str]:
     if not voice and not photo:
         return None
 
-    google = providers.get('google')
-    if google is None:
+    # By capability, not by name: any provider that grows describe_media works.
+    reader = next(
+        (p for p in providers.values() if hasattr(p, 'describe_media')), None
+    )
+    if reader is None:
         await message.reply_text(
             "Голос и фото читает только Gemini, а ключ GOOGLE_AI_API_KEY не настроен."
         )
@@ -48,7 +51,7 @@ async def media_to_text(message, providers: dict) -> Optional[str]:
         mime, prompt, label = 'image/jpeg', PHOTO_PROMPT, 'фото'
 
     try:
-        described = await google.describe_media(data, mime, prompt)
+        described = await reader.describe_media(data, mime, prompt)
     except Exception as exc:
         logger.error('Media read failed: %s: %s', type(exc).__name__, exc)
         described = ""

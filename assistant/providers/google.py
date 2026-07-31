@@ -18,7 +18,7 @@ from google import genai
 from google.genai import types
 
 from ..config import settings
-from .base import AIProvider, ChatResult
+from .base import AIProvider, ChatResult, friendly_error
 
 logger = logging.getLogger(__name__)
 
@@ -269,4 +269,4 @@ class GoogleAIProvider(AIProvider):
             return ChatResult(error="Таймаут ответа от Google")
         except Exception as exc:
             logger.error('Google failed: %s: %s', type(exc).__name__, exc)
-            return ChatResult(error=f"Ошибка Google: {exc}")
+            return ChatResult(error=friendly_error("Google", exc))

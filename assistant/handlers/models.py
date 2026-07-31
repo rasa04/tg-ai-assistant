@@ -9,8 +9,8 @@ from typing import Dict, List
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
+from .. import state
 from ..access import is_admin
-from ..agent import current_choice
 from ..providers import AIProvider
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ def model_keyboard(models: List[str], current: str) -> InlineKeyboardMarkup:
 async def show_model_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not is_admin(update.effective_user.id):
         return
-    provider_name, model = current_choice(context)
+    provider_name, model = state.current_choice(context)
     await update.message.reply_text(
         f"🤖 Провайдер: {provider_name}\n"
         f"📦 Модель: {model}\n\n"
@@ -68,9 +68,7 @@ async def model_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             return
         provider = providers[name]
         models = await provider.list_models()
-        context.user_data['provider'] = name
-        context.user_data['model'] = provider.default_model
-        context.user_data['model_options'] = models
+        state.remember_choice(context, name, provider.default_model, models)
         await query.edit_message_text(
             f"🤖 Провайдер: {name}\n📦 Модель: {provider.default_model}\n\n"
             "Выберите модель:",
@@ -79,22 +77,22 @@ async def model_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await query.answer(f"Провайдер: {name}")
 
     elif data.startswith("set_model:"):
-        models = context.user_data.get('model_options') or []
+        models = state.model_options(context)
         try:
             model = models[int(data.split(":", 1)[1])]
         except (ValueError, IndexError):
             await query.answer("❌ Список устарел, откройте /model заново", show_alert=True)
             return
-        context.user_data['model'] = model
+        state.remember_choice(context, model=model)
         await query.edit_message_text(
-            f"🤖 Провайдер: {current_choice(context)[0]}\n"
+            f"🤖 Провайдер: {state.current_choice(context)[0]}\n"
             f"📦 Модель: {model}\n\nВыберите модель:",
             reply_markup=model_keyboard(models, model),
         )
         await query.answer(f"Модель: {model}")
 
     elif data == "back_to_providers":
-        provider_name, model = current_choice(context)
+        provider_name, model = state.current_choice(context)
         await query.edit_message_text(
             f"🤖 Провайдер: {provider_name}\n📦 Модель: {model}\n\n"
             "Выберите провайдера:",

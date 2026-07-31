@@ -40,9 +40,9 @@ SENSITIVE_RE = re.compile(
     re.I,
 )
 
-# File tools stay inside these roots.
+# File tools stay inside these roots. Deliberately not Path.cwd(): the reach of
+# the file tools would then depend on where the bot happened to be started.
 ALLOWED_BASE_PATHS = [
-    Path.cwd(),
     PROJECT_ROOT,
     Path.home() / 'lab',
     Path('/tmp'),

@@ -16,6 +16,27 @@ from ..config import settings
 
 logger = logging.getLogger(__name__)
 
+# What the provider actually said stays in the log; the chat gets a sentence.
+# A raw quota error is a screenful of JSON nobody can act on.
+_ERROR_HINTS = (
+    (('RESOURCE_EXHAUSTED', '429', 'quota'),
+     'дневная квота модели исчерпана — попробуйте другую через /model'),
+    (('UNAVAILABLE', '503', 'high demand', 'overloaded'),
+     'модель сейчас перегружена, попробуйте позже'),
+    (('PERMISSION_DENIED', 'API key', '401', '403'),
+     'ключ провайдера отклонён'),
+    (('ConnectError', 'ReadError', 'Connection error', 'timeout'),
+     'сеть не отвечает'),
+)
+
+
+def friendly_error(provider: str, exc: Exception) -> str:
+    text = f'{type(exc).__name__}: {exc}'
+    for needles, hint in _ERROR_HINTS:
+        if any(needle.lower() in text.lower() for needle in needles):
+            return f'{provider}: {hint}'
+    return f'Ошибка {provider}: {text[:200]}'
+
 
 @dataclass
 class ChatResult:

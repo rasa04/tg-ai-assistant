@@ -1,18 +1,19 @@
 """The main text message handler."""
+import asyncio
 import logging
 from datetime import datetime
 
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from .. import state
 from ..access import chat_is_allowed, prune_rate_limits, rate_limit_buckets
-from ..agent import run_turn, take_pending
 from ..config import settings
 from ..formatting import TypingAction
-from ..history import get_history
 from ..prompts import system_prompt
 from .confirm import handle_text_confirmation
 from .media import media_to_text
+from .turn import take_turn
 
 logger = logging.getLogger(__name__)
 
@@ -66,13 +67,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         logger.info('Chat %s not allowed for user %s', chat_id, user_id)
         return
 
-    if await handle_text_confirmation(update, context, user_id, chat_id):
+    if await handle_text_confirmation(update, context, user_id):
         return
 
     # Anything else means the moment has passed: without this the parked call
     # lives for confirmation_ttl, and a casual "да" minutes later runs a command
     # nobody remembers asking for.
-    take_pending(context, user_id)
+    state.take_pending(context, user_id)
 
     # Checked before the rate limit: group chatter aimed at other people must
     # not burn through the sender's quota.
@@ -84,6 +85,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await message.reply_text("Слишком много запросов. Попробуйте позже.")
         return
     prune_rate_limits()
+    state.prune_histories(context)
+
+    state.park_task(context, user_id, asyncio.current_task())
 
     async with TypingAction(context.bot, chat_id):
         # Downloading and reading an attachment costs a request, so it happens
@@ -92,7 +96,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         if not text:
             return
 
-        history = get_history(context, user_id)
+        history = state.get_history(context, user_id)
         if not history:
             history.append({
                 "role": "system",
@@ -102,4 +106,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             })
         history.append({"role": "user", "content": text})
 
-        await run_turn(message, context, history, user_id, chat_id)
+        try:
+            await take_turn(message, context, history, user_id)
+        except asyncio.CancelledError:
+            # /cancel, not a crash: leave quietly, the user already got a reply.
+            logger.info('Turn for %s cancelled', user_id)
+            raise
+        finally:
+            state.take_task(context, user_id)

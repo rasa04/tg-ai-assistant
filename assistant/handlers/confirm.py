@@ -5,8 +5,9 @@ import time
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from ..agent import peek_pending, resume_after_confirmation
+from .. import state
 from ..config import settings
+from .turn import resume
 
 logger = logging.getLogger(__name__)
 
@@ -23,14 +24,13 @@ def is_expired(pending: dict) -> bool:
 async def confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     user_id = query.from_user.id
-    chat_id = query.message.chat_id
 
-    pending = peek_pending(context, user_id)
+    pending = state.peek_pending(context, user_id)
     if not pending:
         await query.answer("Нечего подтверждать", show_alert=True)
         return
     if is_expired(pending):
-        context.chat_data['pending'].pop(user_id, None)
+        state.take_pending(context, user_id)
         await query.answer("Запрос устарел", show_alert=True)
         return
 
@@ -40,19 +40,20 @@ async def confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if not approved:
         await query.message.reply_text("Выполнение отменено.")
 
-    await resume_after_confirmation(query.message, context, user_id, chat_id, approved)
+    calls = state.take_pending(context, user_id)['calls']
+    await resume(query.message, context, user_id, calls, approved)
 
 
 async def handle_text_confirmation(
-    update: Update, context: ContextTypes.DEFAULT_TYPE, user_id: int, chat_id: int
+    update: Update, context: ContextTypes.DEFAULT_TYPE, user_id: int
 ) -> bool:
     """Answers a pending confirmation typed as text. True if it was consumed."""
-    pending = peek_pending(context, user_id)
+    pending = state.peek_pending(context, user_id)
     if not pending:
         return False
 
     if is_expired(pending):
-        context.chat_data['pending'].pop(user_id, None)
+        state.take_pending(context, user_id)
         return False
 
     # A voice message or photo has no text to say yes with.
@@ -63,5 +64,7 @@ async def handle_text_confirmation(
     approved = word in CONFIRM_WORDS
     if not approved:
         await update.message.reply_text("Выполнение отменено.")
-    await resume_after_confirmation(update.message, context, user_id, chat_id, approved)
+
+    calls = state.take_pending(context, user_id)['calls']
+    await resume(update.message, context, user_id, calls, approved)
     return True

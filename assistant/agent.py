@@ -1,30 +1,24 @@
 """The agent loop: model -> tools -> model, until a final answer.
 
+Nothing here talks to Telegram. A turn returns a `TurnResult` saying what to
+say, what to ask about and what to park; `handlers/turn.py` is what puts that
+on the screen. That keeps the loop testable with nothing but fake providers.
+
 A tool that needs confirmation suspends the turn. The calls that have not run
-yet are parked in `chat_data['pending']`, so the loop can resume later with
-history still consistent - every tool_call must end up with a matching result,
-or the provider APIs reject the next request.
+yet come back as `pending`, so the loop can resume later with history still
+consistent - every tool_call must end up with a matching result, or the
+provider APIs reject the next request.
 """
-import html
 import json
 import logging
-import time
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional
-
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.constants import ParseMode
 
 from .access import is_admin
 from .config import settings
-from .formatting import TELEGRAM_LIMIT, TypingAction, send_text
-from .history import (
-    assistant_message,
-    get_history,
-    prepare_history,
-    tool_result_message,
-)
+from .history import assistant_message, prepare_history, tool_result_message
 from .providers import AIProvider
-from .tools import ToolContext, tool_schemas
+from .tools import ToolContext, execute_tool, tool_schemas
 
 logger = logging.getLogger(__name__)
 
@@ -32,35 +26,17 @@ DENIED_RESULT = {"error": "Пользователь отклонил выпол�
 UNAUTHORIZED_RESULT = {"error": "Инструменты доступны только авторизованным пользователям"}
 
 
-def set_pending(context, user_id: int, calls: List[dict]) -> None:
-    context.chat_data.setdefault('pending', {})[user_id] = {
-        'calls': calls,
-        'ts': time.time(),
-    }
-
-
-def take_pending(context, user_id: int) -> Optional[dict]:
-    return context.chat_data.get('pending', {}).pop(user_id, None)
-
-
-def peek_pending(context, user_id: int) -> Optional[dict]:
-    return context.chat_data.get('pending', {}).get(user_id)
-
-
-async def ask_confirmation(bot, chat_id: int, command: str) -> None:
-    keyboard = InlineKeyboardMarkup([[
-        InlineKeyboardButton("✅ Разрешить", callback_data="tool_confirm:yes"),
-        InlineKeyboardButton("❌ Отменить", callback_data="tool_confirm:no"),
-    ]])
-    await bot.send_message(
-        chat_id=chat_id,
-        text=(
-            "⚠️ Команда вне белого списка, требуется подтверждение:\n\n"
-            f"<pre><code>{html.escape(command)}</code></pre>"
-        ),
-        parse_mode=ParseMode.HTML,
-        reply_markup=keyboard,
-    )
+@dataclass
+class TurnResult:
+    """What came out of a turn, in terms the handlers can act on."""
+    text: str = ""
+    # Set when a tool wants a yes: the command to show, and the calls to park.
+    confirm: Optional[str] = None
+    pending: List[dict] = field(default_factory=list)
+    tokens: int = 0
+    # The provider that actually answered, which may not be the one asked.
+    provider: str = ""
+    model: str = ""
 
 
 async def execute_calls(
@@ -91,7 +67,6 @@ async def execute_calls(
         result = await execute_tool(name, args, ctx)
 
         if result.get("confirmation_required"):
-            await ask_confirmation(ctx.bot, ctx.chat_id, result["command"])
             return calls[index:]
 
         history.append(tool_result_message(call, result))
@@ -127,39 +102,41 @@ async def complete(
     return result, name, model
 
 
-def current_choice(context) -> tuple:
-    """The provider and model this user picked, or the startup defaults.
+def pending_command(calls: List[dict]) -> str:
+    """The human-readable thing the first parked call wants to do."""
+    try:
+        args = json.loads(calls[0]["function"]["arguments"] or "{}")
+    except json.JSONDecodeError:
+        args = {}
+    return args.get("command") or f'{calls[0]["function"]["name"]}({args})'
 
-    Kept in user_data rather than bot_data so one person switching models does
-    not switch them for everyone - and so the choice survives a restart.
-    """
-    return (
-        context.user_data.get('provider') or context.bot_data['default_provider'],
-        context.user_data.get('model') or context.bot_data['default_model'],
+
+def pending_result(calls: List[dict], command: str, tokens: int,
+                   provider: str, model: str) -> TurnResult:
+    return TurnResult(
+        confirm=command, pending=calls, tokens=tokens, provider=provider, model=model
     )
 
 
 async def run_turn(
-    message, context, history: List[dict], user_id: int, chat_id: int
-) -> None:
+    history: List[dict], providers: Dict[str, AIProvider],
+    provider_name: str, model: str, user_id: int,
+) -> TurnResult:
     """Drives the conversation until the model answers or the round limit hits."""
-    providers: Dict[str, AIProvider] = context.bot_data['providers']
-    provider_name, model = current_choice(context)
-    if provider_name not in providers:  # a provider that failed to start today
-        provider_name, model = context.bot_data['default_provider'], context.bot_data['default_model']
-    tools = tool_schemas() if user_id in settings.authorized_users else None
-    ctx = ToolContext(user_id=user_id, chat_id=chat_id, bot=context.bot)
+    tools = tool_schemas() if is_admin(user_id) else None
+    ctx = ToolContext(user_id=user_id)
+    tokens = 0
 
     for _ in range(settings.max_tool_rounds):
         prepare_history(history)
         result, provider_name, model = await complete(
             providers, provider_name, model, history, tools
         )
-        context.bot_data['tokens'] = context.bot_data.get('tokens', 0) + result.tokens
+        tokens += result.tokens
 
         if result.error:
-            await message.reply_text(f"⚠️ {result.error}"[:TELEGRAM_LIMIT])
-            return
+            return TurnResult(text=f"⚠️ {result.error}", tokens=tokens,
+                              provider=provider_name, model=model)
 
         if result.tool_calls:
             history.append(assistant_message(
@@ -167,37 +144,30 @@ async def run_turn(
             ))
             remaining = await execute_calls(result.tool_calls, history, ctx)
             if remaining is not None:
-                set_pending(context, user_id, remaining)
-                return
+                return pending_result(
+                    remaining, pending_command(remaining), tokens, provider_name, model
+                )
             continue
 
         history.append(assistant_message(result.text, provider_name, result.raw))
-        await send_text(message, result.text)
-        return
+        return TurnResult(text=result.text, tokens=tokens,
+                          provider=provider_name, model=model)
 
-    await message.reply_text(
-        f"⚠️ Достигнут лимит в {settings.max_tool_rounds} раундов вызова инструментов."
+    return TurnResult(
+        text=f"⚠️ Достигнут лимит в {settings.max_tool_rounds} раундов вызова инструментов.",
+        tokens=tokens, provider=provider_name, model=model,
     )
 
 
-async def resume_after_confirmation(
-    message, context, user_id: int, chat_id: int, approved: bool
-) -> None:
+async def resume_turn(
+    history: List[dict], calls: List[dict], approved: bool,
+    providers: Dict[str, AIProvider], provider_name: str, model: str, user_id: int,
+) -> TurnResult:
     """Continues a turn that stopped for a confirmation."""
-    pending = take_pending(context, user_id)
-    if not pending:
-        return
-
-    history = get_history(context, user_id)
-    calls: List[dict] = pending['calls']
-    ctx = ToolContext(user_id=user_id, chat_id=chat_id, bot=context.bot)
-
     if approved:
         logger.info('User %s approved %s', user_id, calls[0]["function"]["name"])
         # Only the head runs confirmed - the calls behind it were never shown.
-        await execute_calls(calls[:1], history, ToolContext(
-            user_id=user_id, chat_id=chat_id, bot=context.bot, confirmed=True,
-        ))
+        await execute_calls(calls[:1], history, ToolContext(user_id=user_id, confirmed=True))
         rest = calls[1:]
     else:
         logger.info('User %s denied %s', user_id, calls[0]["function"]["name"])
@@ -206,10 +176,11 @@ async def resume_after_confirmation(
             history.append(tool_result_message(call, DENIED_RESULT))
         rest = []
 
-    async with TypingAction(context.bot, chat_id):
-        if rest:
-            remaining = await execute_calls(rest, history, ctx)
-            if remaining is not None:
-                set_pending(context, user_id, remaining)
-                return
-        await run_turn(message, context, history, user_id, chat_id)
+    if rest:
+        remaining = await execute_calls(rest, history, ToolContext(user_id=user_id))
+        if remaining is not None:
+            return pending_result(
+                remaining, pending_command(remaining), 0, provider_name, model
+            )
+
+    return await run_turn(history, providers, provider_name, model, user_id)

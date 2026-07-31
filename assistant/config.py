@@ -57,6 +57,7 @@ class Settings:
     # Conversation
     max_history_messages: int = 24
     max_history_chars: int = 60_000
+    history_ttl: int = 86_400
     max_tool_rounds: int = 5
     max_message_age: int = 300
 
@@ -83,6 +84,7 @@ class Settings:
             authorized_users=parse_user_ids(os.getenv('AUTHORIZED_USERS', '')),
             max_history_messages=_env_int('MAX_HISTORY_MESSAGES', 24),
             max_history_chars=_env_int('MAX_HISTORY_CHARS', 60_000),
+            history_ttl=_env_int('HISTORY_TTL', 86_400),
             max_tool_rounds=_env_int('MAX_TOOL_ROUNDS', 5),
             max_message_age=_env_int('MAX_MESSAGE_AGE', 300),
             rate_limit_window=_env_int('RATE_LIMIT_WINDOW', 60),

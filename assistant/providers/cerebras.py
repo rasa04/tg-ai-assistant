@@ -7,7 +7,7 @@ from cerebras.cloud.sdk import AsyncCerebras
 
 from ..config import settings
 from ..history import public_messages
-from .base import AIProvider, ChatResult
+from .base import AIProvider, ChatResult, friendly_error
 
 logger = logging.getLogger(__name__)
 
@@ -76,4 +76,4 @@ class CerebrasProvider(AIProvider):
             return ChatResult(error="Таймаут ответа от Cerebras")
         except Exception as exc:
             logger.error('Cerebras failed: %s: %s', type(exc).__name__, exc)
-            return ChatResult(error=f"Ошибка Cerebras: {exc}")
+            return ChatResult(error=friendly_error("Cerebras", exc))

@@ -84,6 +84,27 @@ class TestFileTools(unittest.TestCase):
         read = asyncio.run(execute_tool("read_file", {"path": self.PATH}, ToolContext()))
         self.assertEqual(read.get("content"), "привет")
 
+    def test_read_starts_at_the_beginning(self):
+        Path(self.PATH).write_text("НАЧАЛОсерединаКОНЕЦ", encoding='utf-8')
+        result = asyncio.run(execute_tool("read_file", {"path": self.PATH}, ToolContext()))
+        self.assertTrue(result["content"].startswith("НАЧАЛО"))
+        self.assertEqual(result["offset"], 0)
+
+    def test_negative_offset_reads_the_tail(self):
+        Path(self.PATH).write_text("НАЧАЛОсерединаКОНЕЦ", encoding='utf-8')
+        result = asyncio.run(execute_tool(
+            "read_file", {"path": self.PATH, "offset": -6}, ToolContext()
+        ))
+        self.assertEqual(result["content"], "аКОНЕЦ")
+        self.assertFalse(result["truncated"])
+
+    def test_offset_past_the_end_is_empty_not_an_error(self):
+        Path(self.PATH).write_text("коротко", encoding='utf-8')
+        result = asyncio.run(execute_tool(
+            "read_file", {"path": self.PATH, "offset": 999}, ToolContext()
+        ))
+        self.assertEqual(result["content"], "")
+
     def test_overwrite_asks_first(self):
         asyncio.run(execute_tool(
             "write_file", {"path": self.PATH, "content": "старое"}, ToolContext()

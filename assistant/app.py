@@ -69,6 +69,7 @@ def build_application():
     app.add_handler(CommandHandler('start', commands.start))
     app.add_handler(CommandHandler('help', commands.start))
     app.add_handler(CommandHandler('reset', commands.reset))
+    app.add_handler(CommandHandler('cancel', commands.cancel))
     app.add_handler(CommandHandler('stats', commands.stats))
     app.add_handler(CommandHandler('reload', commands.reload))
     app.add_handler(CommandHandler('model', models.show_model_menu))

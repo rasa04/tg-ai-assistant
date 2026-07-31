@@ -13,10 +13,22 @@ MAX_LISTED_ITEMS = 100
 @tool(
     name="read_file",
     hint="прочитать файл",
-    description="Read the contents of a file",
+    description=(
+        "Read the contents of a file, from the beginning by default. "
+        "Pass a negative offset to read the tail of a log instead."
+    ),
     parameters={
         "type": "object",
-        "properties": {"path": {"type": "string", "description": "File path to read"}},
+        "properties": {
+            "path": {"type": "string", "description": "File path to read"},
+            "offset": {
+                "type": "integer",
+                "description": (
+                    "Start position in characters; negative counts from the end "
+                    "(-2000 reads the last 2000 characters)"
+                ),
+            },
+        },
         "required": ["path"],
     },
 )
@@ -25,11 +37,19 @@ async def read_file(args: dict, ctx: ToolContext) -> dict:
     if not is_path_allowed(path):
         return {"error": f"Путь не разрешён: {path}"}
 
+    try:
+        offset = int(args.get("offset") or 0)
+    except (TypeError, ValueError):
+        offset = 0
+
     def _read() -> dict:
         data = Path(path).expanduser().read_text(encoding='utf-8', errors='replace')
+        start = offset if offset >= 0 else max(0, len(data) + offset)
+        chunk = data[start:start + MAX_READ_BYTES]
         return {
-            "content": data[-MAX_READ_BYTES:],
-            "truncated": len(data) > MAX_READ_BYTES,
+            "content": chunk,
+            "offset": start,
+            "truncated": start + len(chunk) < len(data),
         }
 
     return await asyncio.to_thread(_read)

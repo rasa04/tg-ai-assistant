@@ -4,8 +4,8 @@ import logging
 from telegram import Update
 from telegram.ext import ContextTypes
 
+from .. import state
 from ..access import chat_cache, is_admin, rate_limit_buckets
-from ..agent import current_choice
 from ..config import settings
 
 logger = logging.getLogger(__name__)
@@ -14,6 +14,7 @@ BOT_COMMANDS = [
     ('start', 'Информация о боте'),
     ('model', 'Выбрать провайдера и модель'),
     ('reset', 'Очистить историю диалога'),
+    ('cancel', 'Прервать текущий запрос'),
     ('stats', 'Статистика'),
     ('reload', 'Сбросить кэши'),
 ]
@@ -35,7 +36,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     providers = ", ".join(context.bot_data['providers'])
     await update.message.reply_text(
         f"Привет! Я AI-ассистент. Провайдеры: {providers}.\n"
-        f"Ваша модель: {current_choice(context)[1]}\n\n"
+        f"Ваша модель: {state.current_choice(context)[1]}\n\n"
         "Понимаю текст, голосовые и фото.\n"
         "В группах отвечаю только при упоминании или реплае.\n"
         "/model — выбрать провайдера и модель\n"
@@ -46,9 +47,23 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user_id = update.effective_user.id
-    context.chat_data.get('histories', {}).pop(user_id, None)
-    context.chat_data.get('pending', {}).pop(user_id, None)
+    state.forget(context, user_id)
     await update.message.reply_text('История диалога очищена.')
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Interrupts a turn in flight - a model call can take a minute and a half."""
+    user_id = update.effective_user.id
+    state.take_pending(context, user_id)
+    task = state.take_task(context, user_id)
+
+    if task is None or task.done():
+        await update.message.reply_text('Нечего прерывать.')
+        return
+
+    task.cancel()
+    logger.info('User %s cancelled their turn', user_id)
+    await update.message.reply_text('Прервано.')
 
 
 async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -57,12 +72,12 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     allowed, denied = chat_cache.stats()
     histories = context.chat_data.get('histories', {})
     in_window = sum(len(bucket.timestamps) for bucket in rate_limit_buckets.values())
-    provider_name, model = current_choice(context)
+    provider_name, model = state.current_choice(context)
     await update.message.reply_text(
         f"📊 Статистика\n"
         f"• Провайдер: {provider_name}\n"
         f"• Модель: {model}\n"
-        f"• Токенов с запуска: {context.bot_data.get('tokens', 0):,}\n"
+        f"• Токенов с запуска: {state.total_tokens(context):,}\n"
         f"• Активных пользователей (rate limit): {len(rate_limit_buckets)}\n"
         f"• Запросов в текущем окне: {in_window}\n"
         f"• Кэш чатов: {allowed} разрешено / {denied} запрещено\n"

@@ -13,12 +13,6 @@ from .config import settings
 logger = logging.getLogger(__name__)
 
 
-def get_history(context, user_id: int) -> List[dict]:
-    """History is scoped to (chat, user) so it never leaks between chats."""
-    histories = context.chat_data.setdefault('histories', {})
-    return histories.setdefault(user_id, [])
-
-
 def public_messages(messages: List[dict]) -> List[dict]:
     """Strips internal bookkeeping keys before sending history to an API."""
     return [{k: v for k, v in m.items() if not k.startswith('_')} for m in messages]
