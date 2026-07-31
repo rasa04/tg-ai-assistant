@@ -1,0 +1,274 @@
+"""The Anthropic provider: history translation both ways, auth, rate limits."""
+import asyncio
+import json
+import os
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import anthropic
+
+from assistant.providers.claude import MAX_TOKENS, OAUTH_BETA, AnthropicProvider
+from assistant.tools import tool_schemas
+from fakes import run
+
+
+def block(type_, **fields):
+    return SimpleNamespace(type=type_, **fields)
+
+
+def answer(content, tokens=(10, 5), stop_reason="end_turn"):
+    return SimpleNamespace(
+        content=content,
+        usage=SimpleNamespace(input_tokens=tokens[0], output_tokens=tokens[1]),
+        stop_reason=stop_reason,
+    )
+
+
+class StubMessages:
+    def __init__(self, response=None, error=None):
+        self.response, self.error = response, error
+        self.seen = None
+
+    async def create(self, **kwargs):
+        self.seen = kwargs
+        if self.error:
+            raise self.error
+        return self.response
+
+
+def with_stub(response=None, error=None) -> AnthropicProvider:
+    provider = AnthropicProvider("key")
+    provider.client = SimpleNamespace(messages=StubMessages(response, error))
+    return provider
+
+
+def rate_limited(retry_after="1800") -> anthropic.RateLimitError:
+    response = SimpleNamespace(
+        status_code=429, headers={"retry-after": retry_after}, request=None
+    )
+    return anthropic.RateLimitError(
+        "rate limited", response=response, body=None
+    )
+
+
+class TestToolConversion(unittest.TestCase):
+    def test_registered_tools_become_flat_schemas(self):
+        tools = AnthropicProvider.convert_tools(tool_schemas())
+        shell = next(t for t in tools if t["name"] == "run_shell")
+        self.assertIn("command", shell["input_schema"]["properties"])
+        self.assertNotIn("function", shell)
+
+    def test_a_tool_without_parameters_still_gets_a_schema(self):
+        tools = AnthropicProvider.convert_tools([
+            {"type": "function", "function": {"name": "t", "description": "d"}}
+        ])
+        self.assertEqual(tools[0]["input_schema"], {"type": "object", "properties": {}})
+
+
+class TestHistoryConversion(unittest.TestCase):
+    def test_system_is_not_a_message(self):
+        messages = AnthropicProvider.to_messages([
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "привет"},
+        ])
+        self.assertEqual(messages, [{"role": "user", "content": "привет"}])
+
+    def test_own_turn_is_replayed_verbatim(self):
+        # Thinking blocks must come back unchanged on the same model.
+        raw = [block("thinking", thinking=""), block("text", text="ок")]
+        messages = AnthropicProvider.to_messages([
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "ок", "_raw": raw, "_provider": "anthropic"},
+        ])
+        self.assertIs(messages[1]["content"], raw)
+
+    def test_a_foreign_turn_degrades_to_text(self):
+        messages = AnthropicProvider.to_messages([
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "_provider": "cerebras",
+             "tool_calls": [{"id": "a", "type": "function",
+                             "function": {"name": "run_shell", "arguments": "{}"}}]},
+        ])
+        self.assertIn("run_shell", messages[1]["content"])
+
+    def test_tool_results_travel_as_user_blocks(self):
+        messages = AnthropicProvider.to_messages([
+            {"role": "user", "content": "hi"},
+            {"role": "tool", "tool_call_id": "toolu_1", "name": "run_shell",
+             "content": '{"stdout": "ok"}'},
+        ])
+        result = messages[1]["content"][0]
+        self.assertEqual(messages[1]["role"], "user")
+        self.assertEqual(result["type"], "tool_result")
+        self.assertEqual(result["tool_use_id"], "toolu_1")
+
+    def test_empty_turns_are_dropped(self):
+        messages = AnthropicProvider.to_messages([
+            {"role": "user", "content": "   "},
+            {"role": "assistant", "content": "", "_provider": "cerebras"},
+        ])
+        self.assertEqual(messages, [])
+
+
+class TestChatCompletion(unittest.TestCase):
+    def test_text_blocks_are_joined_and_tokens_summed(self):
+        provider = with_stub(answer([block("text", text="при"), block("text", text="вет")]))
+        result = run(provider.chat_completion([], "claude-opus-5"))
+        self.assertEqual((result.text, result.tokens, result.error), ("привет", 15, None))
+
+    def test_tool_use_blocks_become_openai_tool_calls(self):
+        provider = with_stub(answer([
+            block("tool_use", id="toolu_1", name="run_shell", input={"command": "ls"}),
+        ]))
+        result = run(provider.chat_completion([], "claude-opus-5"))
+        call = result.tool_calls[0]
+        self.assertEqual(call["id"], "toolu_1")
+        self.assertEqual(json.loads(call["function"]["arguments"]), {"command": "ls"})
+
+    def test_the_raw_turn_is_kept_for_replay(self):
+        content = [block("thinking", thinking=""), block("text", text="ок")]
+        provider = with_stub(answer(content))
+        self.assertIs(run(provider.chat_completion([], "claude-opus-5")).raw, content)
+
+    def test_system_prompt_and_max_tokens_are_sent(self):
+        provider = with_stub(answer([block("text", text="ок")]))
+        run(provider.chat_completion(
+            [{"role": "system", "content": "будь краток"}], "claude-opus-5"
+        ))
+        sent = provider.client.messages.seen
+        self.assertEqual(sent["system"], "будь краток")
+        self.assertEqual(sent["max_tokens"], MAX_TOKENS)
+
+    def test_internal_keys_never_leave(self):
+        provider = with_stub(answer([block("text", text="ок")]))
+        run(provider.chat_completion(
+            [{"role": "user", "content": "hi", "_raw": object(), "_provider": "google"}],
+            "claude-opus-5",
+        ))
+        self.assertEqual(provider.client.messages.seen["messages"],
+                         [{"role": "user", "content": "hi"}])
+
+    def test_tools_are_offered_only_when_present(self):
+        provider = with_stub(answer([block("text", text="ок")]))
+        run(provider.chat_completion([], "claude-opus-5", tools=tool_schemas()))
+        self.assertIn("tools", provider.client.messages.seen)
+        run(provider.chat_completion([], "claude-opus-5"))
+        self.assertNotIn("tools", provider.client.messages.seen)
+
+    def test_a_refusal_is_reported_not_returned_empty(self):
+        provider = with_stub(answer([], stop_reason="refusal"))
+        self.assertIn("отклонила", run(provider.chat_completion([], "claude-opus-5")).error)
+
+    def test_timeout_becomes_a_readable_error(self):
+        provider = with_stub(error=asyncio.TimeoutError())
+        self.assertIn("Таймаут", run(provider.chat_completion([], "claude-opus-5")).error)
+
+    def test_other_failures_are_translated(self):
+        provider = with_stub(error=RuntimeError("503 overloaded"))
+        self.assertIn("перегружена", run(provider.chat_completion([], "claude-opus-5")).error)
+
+
+class TestRateLimitWindow(unittest.TestCase):
+    def test_a_429_reports_when_the_window_reopens(self):
+        provider = with_stub(error=rate_limited("1800"))
+        result = run(provider.chat_completion([], "claude-opus-5"))
+        self.assertIn("лимит запросов исчерпан", result.error.lower())
+        self.assertIn("30 мин", result.error)
+        self.assertGreater(provider.limit_resets_at, time.time())
+
+    def test_a_429_without_retry_after_still_answers(self):
+        provider = with_stub(error=rate_limited(None))
+        result = run(provider.chat_completion([], "claude-opus-5"))
+        self.assertIn("лимит", result.error.lower())
+        self.assertEqual(provider.limit_resets_at, 0.0)
+
+    def test_a_stale_window_stops_being_reported(self):
+        provider = AnthropicProvider("key")
+        provider.limit_resets_at = time.time() - 10
+        self.assertEqual(provider.limit_hint(), "")
+
+
+class TestAuthentication(unittest.TestCase):
+    def setUp(self):
+        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+            self.addCleanup(os.environ.pop, name, None)
+            os.environ.pop(name, None)
+
+    def test_an_api_key_is_preferred_and_sent_as_a_key(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-ant-key"
+        self.assertEqual(AnthropicProvider.find_api_key(), "sk-ant-key")
+        self.assertFalse(AnthropicProvider.uses_bearer_token())
+
+    def test_a_subscription_token_is_used_as_a_bearer(self):
+        os.environ["ANTHROPIC_AUTH_TOKEN"] = "sk-ant-oat01-token"
+        self.assertEqual(AnthropicProvider.find_api_key(), "sk-ant-oat01-token")
+        self.assertTrue(AnthropicProvider.uses_bearer_token())
+
+    def test_the_bearer_path_sends_the_oauth_beta_header(self):
+        os.environ["ANTHROPIC_AUTH_TOKEN"] = "sk-ant-oat01-token"
+        provider = AnthropicProvider("sk-ant-oat01-token")
+        with mock.patch.object(AnthropicProvider, 'fetch_models', return_value=[]), \
+                mock.patch('anthropic.AsyncAnthropic') as client:
+            run(provider.initialize())
+        kwargs = client.call_args.kwargs
+        self.assertEqual(kwargs["auth_token"], "sk-ant-oat01-token")
+        self.assertEqual(kwargs["default_headers"], {"anthropic-beta": OAUTH_BETA})
+
+    def test_the_api_key_path_sends_no_beta_header(self):
+        os.environ["ANTHROPIC_API_KEY"] = "sk-ant-key"
+        provider = AnthropicProvider("sk-ant-key")
+        with mock.patch.object(AnthropicProvider, 'fetch_models', return_value=[]), \
+                mock.patch('anthropic.AsyncAnthropic') as client:
+            run(provider.initialize())
+        self.assertEqual(client.call_args.kwargs["api_key"], "sk-ant-key")
+        self.assertNotIn("default_headers", client.call_args.kwargs)
+
+    def test_a_rejected_token_explains_which_variable_to_use(self):
+        error = anthropic.AuthenticationError(
+            "bad key",
+            response=SimpleNamespace(status_code=401, headers={}, request=None),
+            body=None,
+        )
+        provider = with_stub(error=error)
+        result = run(provider.chat_completion([], "claude-opus-5"))
+        self.assertIn("ANTHROPIC_AUTH_TOKEN", result.error)
+
+
+class TestModelListing(unittest.TestCase):
+    def test_models_come_from_the_api_sorted(self):
+        provider = AnthropicProvider("key")
+
+        async def listing(**kwargs):
+            return SimpleNamespace(data=[
+                SimpleNamespace(id="claude-sonnet-5"),
+                SimpleNamespace(id="claude-opus-5"),
+            ])
+
+        provider.client = SimpleNamespace(models=SimpleNamespace(list=listing))
+        self.assertEqual(run(provider.fetch_models()), ["claude-opus-5", "claude-sonnet-5"])
+
+    def test_the_default_prefers_opus(self):
+        provider = AnthropicProvider("key")
+        self.assertEqual(
+            provider.pick_default_model(["claude-haiku-4-5", "claude-opus-5"]),
+            "claude-opus-5",
+        )
+
+    def test_close_releases_the_client(self):
+        provider = AnthropicProvider("key")
+        closed = []
+        provider.client = SimpleNamespace(close=lambda: _noop(closed))
+        run(provider.close())
+        self.assertEqual(closed, ["closed"])
+        self.assertIsNone(provider.client)
+        run(provider.close())  # idempotent
+
+
+async def _noop(closed):
+    closed.append("closed")
+
+
+if __name__ == '__main__':
+    unittest.main()

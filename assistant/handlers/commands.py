@@ -1,5 +1,6 @@
 """Plain command handlers."""
 import logging
+import time
 
 from telegram import Update
 from telegram.ext import ContextTypes
@@ -51,6 +52,21 @@ async def reset(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text('История диалога очищена.')
 
 
+def limits_line(context) -> str:
+    """Reports any provider currently sitting out a rate-limit window.
+
+    Claude's subscription auth answers 429 with a retry-after covering the rest
+    of its window, so this is where an exhausted quota becomes visible instead
+    of just failing the next message.
+    """
+    waiting = [
+        f"{name} ещё {round((provider.limit_resets_at - time.time()) / 60)} мин"
+        for name, provider in context.bot_data['providers'].items()
+        if getattr(provider, 'limit_resets_at', 0) > time.time()
+    ]
+    return f"• Лимит исчерпан: {', '.join(waiting)}\n" if waiting else ""
+
+
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Interrupts a turn in flight - a model call can take a minute and a half."""
     user_id = update.effective_user.id
@@ -81,6 +97,7 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• Активных пользователей (rate limit): {len(rate_limit_buckets)}\n"
         f"• Запросов в текущем окне: {in_window}\n"
         f"• Кэш чатов: {allowed} разрешено / {denied} запрещено\n"
+        f"{limits_line(context)}"
         f"• Диалогов в этом чате: {len(histories)}\n"
         f"• Лимит истории: {settings.max_history_messages} сообщений\n"
         f"• Rate limit: {settings.max_requests_per_window} "

@@ -1,5 +1,6 @@
-python-telegram-bot==22.8
+anthropic==0.120.2
 cerebras-cloud-sdk==1.91.0
 google-genai==2.14.0
-python-dotenv==1.2.2
 psutil==7.2.2
+python-dotenv==1.2.2
+python-telegram-bot==22.8

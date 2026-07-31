@@ -24,8 +24,10 @@ class Dummy(AIProvider):
 
 
 class TestRegistry(unittest.TestCase):
-    def test_both_providers_are_listed(self):
-        self.assertEqual({cls.name for cls in PROVIDERS}, {"cerebras", "google"})
+    def test_shipped_providers_are_listed(self):
+        self.assertEqual(
+            {cls.name for cls in PROVIDERS}, {"anthropic", "cerebras", "google"}
+        )
 
     def test_key_is_read_from_the_environment(self):
         os.environ['DUMMY_KEY_XYZ'] = 'from-env'

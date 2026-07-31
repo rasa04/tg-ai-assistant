@@ -1,6 +1,6 @@
 # AI Telegram Assistant
 
-Telegram-бот-ассистент с переключаемыми провайдерами (Cerebras и Google Gemini)
+Telegram-бот-ассистент с переключаемыми провайдерами (Claude, Cerebras, Gemini)
 и доступом к локальным инструментам на хосте: shell, файлы, информация о системе.
 Понимает текст, голосовые и фото.
 
@@ -20,8 +20,10 @@ chmod 600 .env          # в .env лежат ключи
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | да | токен от @BotFather |
 | `AUTHORIZED_USERS` | да | id пользователей через пробел/запятую |
-| `CEREBRAS_API_KEY` | хотя бы один | ключ Cerebras |
-| `GOOGLE_AI_API_KEY` | из двух | ключ Google AI Studio |
+| `ANTHROPIC_API_KEY` | хотя бы один | ключ Claude с console.anthropic.com (оплата по токенам) |
+| `ANTHROPIC_AUTH_TOKEN` | из трёх | bearer-токен Claude вместо ключа — квота считается по окну подписки |
+| `CEREBRAS_API_KEY` | | ключ Cerebras |
+| `GOOGLE_AI_API_KEY` | | ключ Google AI Studio |
 | `PROVIDER_TIMEOUT` | нет | таймаут запроса к модели, сек (90) |
 | `MAX_HISTORY_MESSAGES` | нет | глубина истории диалога (24) |
 | `MAX_TOOL_ROUNDS` | нет | лимит раундов вызова инструментов (5) |
@@ -59,9 +61,9 @@ assistant/
 ├── formatting.py         Markdown/HTML → Telegram, нарезка, отправка
 ├── agent.py              цикл модель → инструменты → модель (без Telegram)
 ├── handlers/             turn, commands, models, messages, media, confirm, errors
-├── providers/            base + cerebras + google
+├── providers/            base + claude + cerebras + google
 └── tools/                registry, guards, shell, files, system
-tests/                    267 тестов, 100% покрытия, stdlib unittest
+tests/                    294 теста, 100% покрытия, stdlib unittest
 ```
 
 Слои зависят строго вниз: `handlers → agent → providers/tools → state/history/config`.
@@ -116,6 +118,14 @@ JSON-сериализуемый dict; если вернуть `{"confirmation_re
 - **Голос и фото.** Читаются Gemini и превращаются в текст (`[голосовое] …`,
   `[фото] …` + подпись), дальше идут обычным путём — история, инструменты и
   Cerebras о вложении даже не знают. Без ключа Google бот скажет об этом.
+- **Claude.** Авторизация двумя способами, и разница существенна: `ANTHROPIC_API_KEY`
+  — обычный ключ из консоли, уходит в `x-api-key`, тарифицируется по токенам;
+  `ANTHROPIC_AUTH_TOKEN` — bearer-токен (`claude setup-token` / `ant auth login`),
+  уходит в `Authorization: Bearer` с бета-заголовком `oauth-2025-04-20`, и тогда
+  расход считается по окну подписки. Anthropic описывает этот путь для Claude Code
+  и Agent SDK, не для произвольных клиентов — если токен не примут, придёт 401 и
+  бот скажет об этом прямо. Исчерпание окна (429) видно в `/stats` вместе с
+  временем до сброса, а ход при этом уходит на другого провайдера.
 - **Провайдеры.** `/model` — инлайн-меню, выбор личный для каждого пользователя.
   Список моделей берётся из API и кэшируется, модель по умолчанию выбирается из
   реально доступных, поэтому устаревший захардкоженный id не может положить бота. Если провайдер ответил
@@ -168,7 +178,7 @@ python -m coverage run --source=assistant -m unittest discover -s tests -t tests
 python -m coverage report --show-missing
 ```
 
-267 тестов, 100% строк — без сети и без реального Telegram: `tests/fakes.py`
+294 теста, 100% строк — без сети и без реального Telegram: `tests/fakes.py`
 подставляет бота, апдейты и провайдеров, SDK-клиенты заменяются заглушками.
 Покрыты не только чистые функции (конвертация форматов, нарезка сообщений,
 guard-ы, история), но и весь путь сообщения: доступ, rate limit, упоминания в

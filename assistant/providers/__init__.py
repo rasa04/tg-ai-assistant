@@ -9,11 +9,12 @@ from typing import Dict
 
 from .base import AIProvider, ChatResult
 from .cerebras import CerebrasProvider
+from .claude import AnthropicProvider
 from .google import GoogleAIProvider
 
 logger = logging.getLogger(__name__)
 
-PROVIDERS = (CerebrasProvider, GoogleAIProvider)
+PROVIDERS = (AnthropicProvider, CerebrasProvider, GoogleAIProvider)
 
 
 async def build_providers() -> Dict[str, AIProvider]:
@@ -36,14 +37,16 @@ async def build_providers() -> Dict[str, AIProvider]:
 
     if not ready:
         raise RuntimeError(
-            'No AI provider could be initialized - set CEREBRAS_API_KEY '
-            'or GOOGLE_AI_API_KEY (see .env.dist)'
+            'No AI provider could be initialized - set ANTHROPIC_API_KEY, '
+            'ANTHROPIC_AUTH_TOKEN, CEREBRAS_API_KEY or GOOGLE_AI_API_KEY '
+            '(see .env.dist)'
         )
     return ready
 
 
 __all__ = [
     "AIProvider",
+    "AnthropicProvider",
     "ChatResult",
     "CerebrasProvider",
     "GoogleAIProvider",

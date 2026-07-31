@@ -294,7 +294,9 @@ class TestBuildProviders(unittest.TestCase):
                 run(build_providers())
 
     def test_the_real_registry_is_what_ships(self):
-        self.assertEqual({cls.name for cls in PROVIDERS}, {'cerebras', 'google'})
+        self.assertEqual(
+            {cls.name for cls in PROVIDERS}, {'anthropic', 'cerebras', 'google'}
+        )
 
 
 class TestFriendlyError(unittest.TestCase):
