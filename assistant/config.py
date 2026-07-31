@@ -4,11 +4,10 @@ Everything tunable lives here. `settings` is built once at import time and
 never raises, so modules and tests can import it freely; `validate()` is what
 refuses to start a misconfigured bot.
 """
-import json
 import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -50,24 +49,14 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-def _load_file_config(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding='utf-8'))
-    except (json.JSONDecodeError, OSError) as exc:
-        logger.warning('Ignoring unreadable %s: %s', path, exc)
-        return {}
-
-
 @dataclass(frozen=True)
 class Settings:
     telegram_token: str | None
     authorized_users: frozenset[int]
-    file_config: dict = field(default_factory=dict, repr=False)
 
     # Conversation
     max_history_messages: int = 24
+    max_history_chars: int = 60_000
     max_tool_rounds: int = 5
     max_message_age: int = 300
 
@@ -89,15 +78,11 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        config_path = Path(os.getenv('AI_BOT_CONFIG') or PROJECT_ROOT / 'config.json')
-        file_config = _load_file_config(config_path)
         return cls(
-            telegram_token=(
-                os.getenv('TELEGRAM_BOT_TOKEN') or file_config.get('telegram_token')
-            ),
+            telegram_token=os.getenv('TELEGRAM_BOT_TOKEN'),
             authorized_users=parse_user_ids(os.getenv('AUTHORIZED_USERS', '')),
-            file_config=file_config,
             max_history_messages=_env_int('MAX_HISTORY_MESSAGES', 24),
+            max_history_chars=_env_int('MAX_HISTORY_CHARS', 60_000),
             max_tool_rounds=_env_int('MAX_TOOL_ROUNDS', 5),
             max_message_age=_env_int('MAX_MESSAGE_AGE', 300),
             rate_limit_window=_env_int('RATE_LIMIT_WINDOW', 60),

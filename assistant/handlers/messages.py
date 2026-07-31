@@ -6,12 +6,13 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from ..access import chat_is_allowed, prune_rate_limits, rate_limit_buckets
-from ..agent import run_turn
+from ..agent import run_turn, take_pending
 from ..config import settings
 from ..formatting import TypingAction
 from ..history import get_history
 from ..prompts import system_prompt
 from .confirm import handle_text_confirmation
+from .media import media_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +29,11 @@ async def is_addressed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bo
         if message.reply_to_message.from_user.id == bot_me.id:
             return True
 
-    for entity in message.entities or []:
+    # A photo carries its mention in the caption, not in text.
+    body = message.text or message.caption or ''
+    for entity in message.entities or message.caption_entities or []:
         if entity.type == "mention":
-            mention = message.text[entity.offset:entity.offset + entity.length]
+            mention = body[entity.offset:entity.offset + entity.length]
             if mention.lstrip('@').lower() == (bot_me.username or '').lower():
                 return True
         elif entity.type == "text_mention" and entity.user and entity.user.id == bot_me.id:
@@ -42,7 +45,7 @@ async def is_addressed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bo
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.message
-    if not message or not message.text or not update.effective_user:
+    if not message or not update.effective_user:
         return
 
     # After a restart Telegram redelivers the backlog; answering hours-old
@@ -55,7 +58,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     chat_id = update.effective_chat.id
     user_id = update.effective_user.id
-    text = message.text.strip()
+    text = (message.text or message.caption or '').strip()
 
     logger.info('Message from %s in %s: %.60s', user_id, chat_id, text)
 
@@ -65,6 +68,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if await handle_text_confirmation(update, context, user_id, chat_id):
         return
+
+    # Anything else means the moment has passed: without this the parked call
+    # lives for confirmation_ttl, and a casual "да" minutes later runs a command
+    # nobody remembers asking for.
+    take_pending(context, user_id)
 
     # Checked before the rate limit: group chatter aimed at other people must
     # not burn through the sender's quota.
@@ -77,13 +85,21 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     prune_rate_limits()
 
-    history = get_history(context, user_id)
-    if not history:
-        history.append({
-            "role": "system",
-            "content": system_prompt(can_use_tools=user_id in settings.authorized_users),
-        })
-    history.append({"role": "user", "content": text})
-
     async with TypingAction(context.bot, chat_id):
+        # Downloading and reading an attachment costs a request, so it happens
+        # only once the message has earned one.
+        text = await media_to_text(message, context.bot_data['providers']) or text
+        if not text:
+            return
+
+        history = get_history(context, user_id)
+        if not history:
+            history.append({
+                "role": "system",
+                "content": system_prompt(
+                    can_use_tools=user_id in settings.authorized_users
+                ),
+            })
+        history.append({"role": "user", "content": text})
+
         await run_turn(message, context, history, user_id, chat_id)

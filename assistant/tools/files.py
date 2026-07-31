@@ -56,8 +56,16 @@ async def write_file(args: dict, ctx: ToolContext) -> dict:
     if not is_write_allowed(path):
         return {"error": "Запрещено изменять собственные файлы бота"}
 
+    target = Path(path).expanduser()
+    # Overwriting destroys work exactly like `rm` does, and `rm` asks. Creating
+    # a new file does not, so only the overwrite goes through confirmation.
+    if not ctx.confirmed and target.exists():
+        return {
+            "confirmation_required": True,
+            "command": f"перезаписать {target} ({target.stat().st_size} байт)",
+        }
+
     def _write() -> dict:
-        target = Path(path).expanduser()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding='utf-8')
         return {"success": True, "bytes": len(content.encode('utf-8'))}

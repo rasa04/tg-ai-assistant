@@ -1,8 +1,8 @@
 .env
-config.json
 venv/
 __pycache__/
 *.pyc
 bot.log
 bot.log.*
 bot.stdout.log
+state.pkl

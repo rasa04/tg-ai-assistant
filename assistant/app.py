@@ -6,10 +6,12 @@ from telegram.ext import (
     CallbackQueryHandler,
     CommandHandler,
     MessageHandler,
+    PersistenceInput,
+    PicklePersistence,
     filters,
 )
 
-from .config import settings
+from .config import PROJECT_ROOT, settings
 from .handlers import commands, confirm, errors, messages, models
 from .logging_setup import setup_logging
 from .providers import build_providers
@@ -22,14 +24,13 @@ async def post_init(app) -> None:
     first = next(iter(providers))
 
     app.bot_data['providers'] = providers
-    app.bot_data['current_provider'] = first
-    app.bot_data['current_model'] = providers[first].default_model
-    app.bot_data['model_options'] = await providers[first].list_models()
+    app.bot_data['default_provider'] = first
+    app.bot_data['default_model'] = providers[first].default_model
 
     await app.bot.set_my_commands(commands.BOT_COMMANDS)
     logger.info(
-        'Providers ready: %s (active: %s/%s)',
-        list(providers), first, app.bot_data['current_model'],
+        'Providers ready: %s (default: %s/%s)',
+        list(providers), first, app.bot_data['default_model'],
     )
 
 
@@ -45,10 +46,25 @@ def build_application():
     app = (
         ApplicationBuilder()
         .token(settings.telegram_token)
+        # Without this PTB handles one update at a time, so a 90s model call or
+        # a 120s shell command freezes the bot for everyone - /reset and the
+        # cancel button included.
+        # ponytail: no lock on a user's history; add a per-user asyncio.Lock if
+        # parallel messages from the same user start interleaving tool blocks.
+        .concurrent_updates(True)
+        # Conversations survive a restart. bot_data is excluded on purpose: it
+        # holds live provider clients, and a socket cannot be pickled.
+        .persistence(PicklePersistence(
+            filepath=PROJECT_ROOT / 'state.pkl',
+            store_data=PersistenceInput(bot_data=False, callback_data=False),
+        ))
         .post_init(post_init)
         .post_shutdown(post_shutdown)
         .build()
     )
+
+    # Own group, so it only logs and lets the real handler run as usual.
+    app.add_handler(MessageHandler(filters.COMMAND, commands.log_command), group=-1)
 
     app.add_handler(CommandHandler('start', commands.start))
     app.add_handler(CommandHandler('help', commands.start))
@@ -65,9 +81,11 @@ def build_application():
     ))
 
     # UpdateType.MESSAGE excludes edits and channel posts, which have no
-    # effective_user and would crash the handler.
+    # effective_user and would crash the handler. Voice and photo are read by
+    # Gemini and continue as text - see handlers/media.py.
     app.add_handler(MessageHandler(
-        filters.TEXT & ~filters.COMMAND & filters.UpdateType.MESSAGE,
+        (filters.TEXT | filters.VOICE | filters.AUDIO | filters.PHOTO)
+        & ~filters.COMMAND & filters.UpdateType.MESSAGE,
         messages.handle_message,
     ))
 

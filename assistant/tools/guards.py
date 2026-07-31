@@ -12,9 +12,13 @@ from ..config import PACKAGE_DIR, PROJECT_ROOT
 # Read-only diagnostics that may run without asking. Anything that can write,
 # install, deploy or execute arbitrary code is deliberately absent: it still
 # works, it just needs the user to approve it first.
+#
+# `find` is absent on purpose: `find . -delete` and `find . -exec rm {} +`
+# contain no shell control operator, so they would sail through the checks
+# below on the strength of the first token alone.
 ALLOWED_COMMANDS = {
     'ps', 'df', 'du', 'free', 'uptime', 'whoami', 'id', 'pwd', 'ls', 'cat',
-    'head', 'tail', 'grep', 'wc', 'stat', 'file', 'find', 'date', 'cal',
+    'head', 'tail', 'grep', 'wc', 'stat', 'file', 'date', 'cal',
     'which', 'uname', 'hostname', 'sw_vers', 'system_profiler', 'sysctl',
     'vm_stat', 'pmset', 'ioreg', 'lscpu', 'lsblk', 'lsmem', 'ip', 'ifconfig',
     'ss', 'netstat', 'ping', 'dig', 'nslookup', 'host',

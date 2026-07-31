@@ -14,6 +14,7 @@ from typing import Dict, List, Optional
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
+from .access import is_admin
 from .config import settings
 from .formatting import TELEGRAM_LIMIT, TypingAction, send_text
 from .history import (
@@ -23,11 +24,12 @@ from .history import (
     tool_result_message,
 )
 from .providers import AIProvider
-from .tools import ToolContext, execute_tool, tool_schemas
+from .tools import ToolContext, tool_schemas
 
 logger = logging.getLogger(__name__)
 
 DENIED_RESULT = {"error": "Пользователь отклонил выполнение"}
+UNAUTHORIZED_RESULT = {"error": "Инструменты доступны только авторизованным пользователям"}
 
 
 def set_pending(context, user_id: int, calls: List[dict]) -> None:
@@ -69,6 +71,14 @@ async def execute_calls(
     Returns the calls still to run when one needs confirmation, or None when
     they all completed.
     """
+    # Unauthorized users are never sent the tool schemas, so this only fires on
+    # a hallucinated call - but that is exactly the case worth stopping here,
+    # where every path to a tool converges.
+    if not is_admin(ctx.user_id):
+        for call in calls:
+            history.append(tool_result_message(call, UNAUTHORIZED_RESULT))
+        return None
+
     for index, call in enumerate(calls):
         name = call["function"]["name"]
         try:
@@ -89,20 +99,63 @@ async def execute_calls(
     return None
 
 
+async def complete(
+    providers: Dict[str, AIProvider], name: str, model: str,
+    history: List[dict], tools: Optional[List[dict]],
+) -> tuple:
+    """One model request, retried on another provider if this one errors.
+
+    Gemini's free tier is spent after 20 requests a day and answers everything
+    else with RESOURCE_EXHAUSTED; while a second provider is alive there is
+    nothing to bother the user with. Returns (result, name, model) so the
+    caller keeps talking to whoever actually answered.
+    """
+    result = await providers[name].chat_completion(history, model, tools)
+    if not result.error:
+        return result, name, model
+
+    for spare_name, spare in providers.items():
+        if spare_name == name:
+            continue
+        logger.warning(
+            '%s failed (%s), retrying on %s', name, result.error, spare_name
+        )
+        retry = await spare.chat_completion(history, spare.default_model, tools)
+        if not retry.error:
+            return retry, spare_name, spare.default_model
+
+    return result, name, model
+
+
+def current_choice(context) -> tuple:
+    """The provider and model this user picked, or the startup defaults.
+
+    Kept in user_data rather than bot_data so one person switching models does
+    not switch them for everyone - and so the choice survives a restart.
+    """
+    return (
+        context.user_data.get('provider') or context.bot_data['default_provider'],
+        context.user_data.get('model') or context.bot_data['default_model'],
+    )
+
+
 async def run_turn(
     message, context, history: List[dict], user_id: int, chat_id: int
 ) -> None:
     """Drives the conversation until the model answers or the round limit hits."""
     providers: Dict[str, AIProvider] = context.bot_data['providers']
-    provider_name = context.bot_data['current_provider']
-    provider = providers[provider_name]
-    model = context.bot_data['current_model']
+    provider_name, model = current_choice(context)
+    if provider_name not in providers:  # a provider that failed to start today
+        provider_name, model = context.bot_data['default_provider'], context.bot_data['default_model']
     tools = tool_schemas() if user_id in settings.authorized_users else None
     ctx = ToolContext(user_id=user_id, chat_id=chat_id, bot=context.bot)
 
     for _ in range(settings.max_tool_rounds):
         prepare_history(history)
-        result = await provider.chat_completion(history, model, tools)
+        result, provider_name, model = await complete(
+            providers, provider_name, model, history, tools
+        )
+        context.bot_data['tokens'] = context.bot_data.get('tokens', 0) + result.tokens
 
         if result.error:
             await message.reply_text(f"⚠️ {result.error}"[:TELEGRAM_LIMIT])
@@ -140,17 +193,11 @@ async def resume_after_confirmation(
     ctx = ToolContext(user_id=user_id, chat_id=chat_id, bot=context.bot)
 
     if approved:
-        head = calls[0]
-        try:
-            args = json.loads(head["function"]["arguments"] or "{}")
-        except json.JSONDecodeError:
-            args = {}
-        logger.info('User %s approved %s(%s)', user_id, head["function"]["name"], args)
-        result = await execute_tool(
-            head["function"]["name"], args,
-            ToolContext(user_id=user_id, chat_id=chat_id, bot=context.bot, confirmed=True),
-        )
-        history.append(tool_result_message(head, result))
+        logger.info('User %s approved %s', user_id, calls[0]["function"]["name"])
+        # Only the head runs confirmed - the calls behind it were never shown.
+        await execute_calls(calls[:1], history, ToolContext(
+            user_id=user_id, chat_id=chat_id, bot=context.bot, confirmed=True,
+        ))
         rest = calls[1:]
     else:
         logger.info('User %s denied %s', user_id, calls[0]["function"]["name"])

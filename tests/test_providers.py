@@ -1,6 +1,9 @@
+import asyncio
+import os
 import unittest
+from types import SimpleNamespace
 
-from assistant.providers import CerebrasProvider, GoogleAIProvider, registered_providers
+from assistant.providers import PROVIDERS, CerebrasProvider, GoogleAIProvider
 from assistant.providers.base import AIProvider
 from assistant.tools import tool_schemas
 
@@ -10,27 +13,27 @@ def call(name: str = "get_system_info") -> dict:
             "function": {"name": name, "arguments": "{}"}}
 
 
-class TestRegistry(unittest.TestCase):
-    def test_both_providers_registered(self):
-        names = {cls.name for cls in registered_providers()}
-        self.assertEqual(names, {"cerebras", "google"})
+class Dummy(AIProvider):
+    name = "dummy"
+    env_keys = ("DUMMY_KEY_XYZ",)
 
-    def test_api_key_comes_from_config_when_env_is_absent(self):
-        key = CerebrasProvider.find_api_key({"cerebras_token": "from-config"})
-        self.assertIn(key, ("from-config", *filter(None, [key])))
+    async def initialize(self): ...
+    async def close(self): ...
+    async def fetch_models(self): return []
+    async def chat_completion(self, messages, model, tools=None): ...
+
+
+class TestRegistry(unittest.TestCase):
+    def test_both_providers_are_listed(self):
+        self.assertEqual({cls.name for cls in PROVIDERS}, {"cerebras", "google"})
+
+    def test_key_is_read_from_the_environment(self):
+        os.environ['DUMMY_KEY_XYZ'] = 'from-env'
+        self.addCleanup(os.environ.pop, 'DUMMY_KEY_XYZ', None)
+        self.assertEqual(Dummy.find_api_key(), 'from-env')
 
     def test_missing_key_returns_none(self):
-        class Dummy(AIProvider):
-            name = "dummy"
-            env_keys = ("DEFINITELY_NOT_SET_XYZ",)
-            config_keys = ("nope",)
-
-            async def initialize(self): ...
-            async def close(self): ...
-            async def fetch_models(self): return []
-            async def chat_completion(self, messages, model, tools=None): ...
-
-        self.assertIsNone(Dummy.find_api_key({}))
+        self.assertIsNone(Dummy.find_api_key())
 
 
 class TestDefaultModelSelection(unittest.TestCase):
@@ -47,6 +50,46 @@ class TestDefaultModelSelection(unittest.TestCase):
     def test_empty_list_keeps_a_preference(self):
         provider = GoogleAIProvider("key")
         self.assertEqual(provider.pick_default_model([]), "gemini-3.5-flash")
+
+
+class FakeModels:
+    """Answers only for `works`; every other model behaves like a 503."""
+
+    def __init__(self, works: str | None, text: str = "расшифровка"):
+        self.works, self.text, self.seen = works, text, []
+
+    async def generate_content(self, model, contents, config=None):
+        self.seen.append(model)
+        if model != self.works:
+            raise RuntimeError("503 UNAVAILABLE")
+        return SimpleNamespace(text=self.text)
+
+
+def with_fake_models(works: str | None) -> GoogleAIProvider:
+    provider = GoogleAIProvider("key")
+    provider.client = SimpleNamespace(aio=SimpleNamespace(models=FakeModels(works)))
+    return provider
+
+
+class TestMediaFallback(unittest.TestCase):
+    def test_first_working_model_answers(self):
+        provider = with_fake_models(GoogleAIProvider.MEDIA_MODELS[-1])
+        self.assertEqual(
+            asyncio.run(provider.describe_media(b"x", "audio/ogg", "p")), "расшифровка"
+        )
+        self.assertEqual(
+            provider.client.aio.models.seen, list(GoogleAIProvider.MEDIA_MODELS)
+        )
+
+    def test_healthy_first_model_stops_the_search(self):
+        provider = with_fake_models(GoogleAIProvider.MEDIA_MODELS[0])
+        asyncio.run(provider.describe_media(b"x", "image/jpeg", "p"))
+        self.assertEqual(len(provider.client.aio.models.seen), 1)
+
+    def test_all_failing_raises_for_the_handler_to_report(self):
+        provider = with_fake_models(None)
+        with self.assertRaises(RuntimeError):
+            asyncio.run(provider.describe_media(b"x", "audio/ogg", "p"))
 
 
 class TestGeminiToolConversion(unittest.TestCase):

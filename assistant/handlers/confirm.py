@@ -55,7 +55,8 @@ async def handle_text_confirmation(
         context.chat_data['pending'].pop(user_id, None)
         return False
 
-    word = update.message.text.strip().lower()
+    # A voice message or photo has no text to say yes with.
+    word = (update.message.text or '').strip().lower()
     if word not in CONFIRM_WORDS and word not in DENY_WORDS:
         return False
 

@@ -44,6 +44,12 @@ class TestCommandGuard(unittest.TestCase):
     def test_ordinary_paths_are_not_false_positives(self):
         self.assertTrue(is_command_allowed("cat /tmp/tokenizer.py"))
 
+    def test_find_needs_confirmation(self):
+        # No shell control operator, so only keeping find out of the whitelist
+        # stops these from running unattended.
+        self.assertFalse(is_command_allowed("find . -delete"))
+        self.assertFalse(is_command_allowed("find / -name '*.py' -exec rm {} +"))
+
     def test_non_whitelisted_binary_rejected(self):
         self.assertFalse(is_command_allowed("python3 -c 'import os'"))
         self.assertFalse(is_command_allowed("rm -rf /"))

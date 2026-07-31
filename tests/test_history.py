@@ -23,6 +23,22 @@ class TestPrepareHistory(unittest.TestCase):
         self.assertEqual(history[0]["role"], "system")
         self.assertLessEqual(len(history), settings.max_history_messages)
 
+    def test_bulky_messages_are_trimmed_before_the_count_limit(self):
+        # Four `cat`-sized results fit the message window but not the context.
+        fat = settings.max_history_chars // 3
+        history = [{"role": "system", "content": "sys"}]
+        history += [{"role": "user", "content": "x" * fat} for _ in range(4)]
+        prepare_history(history)
+        self.assertEqual(history[0]["role"], "system")
+        self.assertLess(len(history), 5)
+
+    def test_a_single_huge_message_is_never_dropped(self):
+        # Nothing left to trim: sending it and letting the API complain beats
+        # silently answering an empty history.
+        history = [{"role": "user", "content": "x" * settings.max_history_chars * 2}]
+        prepare_history(history)
+        self.assertEqual(len(history), 1)
+
     def test_mutates_in_place(self):
         history = [{"role": "user", "content": str(i)} for i in range(100)]
         original = history

@@ -27,13 +27,13 @@ class ChatResult:
     # missing, so it cannot be rebuilt from the normalised form.
     raw: Any = None
     error: Optional[str] = None
+    tokens: int = 0
 
 
 class AIProvider(ABC):
     name: str = ""
-    # Environment variables and config.json keys that may hold the API key.
+    # Environment variables that may hold the API key.
     env_keys: tuple[str, ...] = ()
-    config_keys: tuple[str, ...] = ()
     # Models to prefer as the default, best first.
     preferred_models: tuple[str, ...] = ()
 
@@ -44,16 +44,8 @@ class AIProvider(ABC):
         self._models_fetched_at: float = 0.0
 
     @classmethod
-    def find_api_key(cls, file_config: dict) -> Optional[str]:
-        for key in cls.env_keys:
-            value = os.getenv(key)
-            if value:
-                return value
-        for key in cls.config_keys:
-            value = file_config.get(key)
-            if value:
-                return value
-        return None
+    def find_api_key(cls) -> Optional[str]:
+        return next((os.getenv(key) for key in cls.env_keys if os.getenv(key)), None)
 
     @abstractmethod
     async def initialize(self) -> None:

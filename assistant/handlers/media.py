@@ -1,0 +1,65 @@
+"""Voice and photo, turned into text.
+
+Gemini reads audio and images natively; the transcript then travels through
+the ordinary text flow, so history, trimming, tools and the other provider all
+keep working without knowing an attachment was ever involved.
+"""
+import logging
+from typing import Optional
+
+logger = logging.getLogger(__name__)
+
+# Bot API refuses to hand over anything larger anyway.
+MAX_MEDIA_BYTES = 20 * 1024 * 1024
+
+VOICE_PROMPT = "Расшифруй речь дословно. Верни только текст, без комментариев."
+PHOTO_PROMPT = (
+    "Опиши изображение так, чтобы по описанию можно было ответить на вопрос о нём: "
+    "что на нём, весь читаемый текст дословно, значимые детали."
+)
+
+
+async def media_to_text(message, providers: dict) -> Optional[str]:
+    """Returns the user turn for a voice/photo message, None if there is nothing
+    to read - having already told the user why."""
+    voice = message.voice or message.audio
+    photo = message.photo[-1] if message.photo else None
+    if not voice and not photo:
+        return None
+
+    google = providers.get('google')
+    if google is None:
+        await message.reply_text(
+            "Голос и фото читает только Gemini, а ключ GOOGLE_AI_API_KEY не настроен."
+        )
+        return None
+
+    source = voice or photo
+    if (source.file_size or 0) > MAX_MEDIA_BYTES:
+        await message.reply_text("Вложение слишком большое.")
+        return None
+
+    file = await source.get_file()
+    data = bytes(await file.download_as_bytearray())
+
+    if voice:
+        mime, prompt, label = voice.mime_type or 'audio/ogg', VOICE_PROMPT, 'голосовое'
+    else:
+        mime, prompt, label = 'image/jpeg', PHOTO_PROMPT, 'фото'
+
+    try:
+        described = await google.describe_media(data, mime, prompt)
+    except Exception as exc:
+        logger.error('Media read failed: %s: %s', type(exc).__name__, exc)
+        described = ""
+
+    if not described:
+        await message.reply_text("⚠️ Не удалось разобрать вложение.")
+        return None
+
+    logger.info('Read %s: %d bytes -> %d chars', label, len(data), len(described))
+    caption = (message.caption or '').strip()
+    # ponytail: the model sees Gemini's description, not the image itself. If a
+    # turn ever needs the real pixels, keep media parts in history and hand them
+    # to whichever provider can take them.
+    return f"[{label}] {described}" + (f"\n{caption}" if caption else "")

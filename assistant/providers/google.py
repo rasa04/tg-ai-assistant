@@ -22,16 +22,28 @@ from .base import AIProvider, ChatResult
 
 logger = logging.getLogger(__name__)
 
+# Per model, and up to len(MEDIA_MODELS) times. The chat timeout (90s) is far
+# too long to leave someone staring at "печатает…" after a voice message.
+MEDIA_TIMEOUT = 30
+
 
 class GoogleAIProvider(AIProvider):
     name = "google"
     env_keys = ("GOOGLE_AI_API_KEY", "GOOGLE_API_KEY")
-    config_keys = ("google_ai_token",)
     preferred_models = (
         "gemini-3.5-flash",
         "gemini-flash-latest",
         "gemini-3-flash-preview",
         "gemini-2.0-flash",
+    )
+
+    # Models tried for voice and photo, in order. Kept apart from
+    # `preferred_models` on purpose: reading an attachment needs an answer now,
+    # not the best reasoning available.
+    MEDIA_MODELS = (
+        "gemini-flash-latest",
+        "gemini-3.5-flash",
+        "gemini-flash-lite-latest",
     )
 
     # models.list() also returns image, speech, music and research endpoints,
@@ -161,6 +173,41 @@ class GoogleAIProvider(AIProvider):
 
         return contents
 
+    async def describe_media(self, data: bytes, mime_type: str, prompt: str) -> str:
+        """Reads audio or an image and returns plain text (transcript or description).
+
+        Tries several models because any single one is unreliable here: the
+        default answers 503 "high demand" for minutes at a time, and the
+        older flashes have their own daily quota. The first one that speaks up
+        wins - a transcript is not worth waiting 90 seconds for.
+        """
+        last_error: Optional[Exception] = None
+
+        for model in self.MEDIA_MODELS:
+            try:
+                response = await asyncio.wait_for(
+                    self.client.aio.models.generate_content(
+                        model=model,
+                        contents=[
+                            types.Part.from_bytes(data=data, mime_type=mime_type),
+                            prompt,
+                        ],
+                    ),
+                    timeout=MEDIA_TIMEOUT,
+                )
+            except Exception as exc:
+                last_error = exc
+                logger.warning('Media read on %s failed: %s', model, exc)
+                continue
+
+            text = (response.text or "").strip()
+            if text:
+                return text
+
+        if last_error is not None:
+            raise last_error
+        return ""
+
     async def chat_completion(
         self, messages: List[dict], model: str, tools: Optional[List[dict]] = None
     ) -> ChatResult:
@@ -205,13 +252,16 @@ class GoogleAIProvider(AIProvider):
                 if feedback and getattr(feedback, 'block_reason', None):
                     return ChatResult(error=f"Ответ заблокирован: {feedback.block_reason}")
 
+            tokens = getattr(response.usage_metadata, 'total_token_count', 0) or 0
             logger.info(
-                'Google %s -> %d chars, %d tool calls', model, len(content), len(tool_calls)
+                'Google %s -> %d chars, %d tool calls, %d tokens',
+                model, len(content), len(tool_calls), tokens,
             )
             return ChatResult(
                 text=content,
                 tool_calls=tool_calls,
                 raw=candidate.content if candidate else None,
+                tokens=tokens,
             )
 
         except asyncio.TimeoutError:

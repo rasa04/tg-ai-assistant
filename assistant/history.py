@@ -74,6 +74,14 @@ def drop_incomplete_tool_blocks(messages: List[dict]) -> List[dict]:
     return out
 
 
+def message_size(message: dict) -> int:
+    """Rough size of a message on the wire, in characters."""
+    return len(json.dumps(
+        {k: v for k, v in message.items() if not k.startswith('_')},
+        ensure_ascii=False, default=str,
+    ))
+
+
 def prepare_history(history: List[dict]) -> None:
     """Makes history safe to send: trims to the window, keeps the system
     prompt and drops tool blocks the provider APIs would reject.
@@ -88,6 +96,14 @@ def prepare_history(history: List[dict]) -> None:
     if len(history) > settings.max_history_messages:
         keep = settings.max_history_messages - (1 if system else 0)
         body = body[-keep:]
+
+    # Counting messages is not enough: one `cat` of a big file weighs as much
+    # as a dozen chat turns and would overflow the context on its own.
+    # ponytail: characters, not tokens - close enough at ~4 chars per token,
+    # and it needs no tokenizer dependency.
+    size = sum(message_size(m) for m in body)
+    while len(body) > 1 and size > settings.max_history_chars:
+        size -= message_size(body.pop(0))
 
     body = drop_incomplete_tool_blocks(body)
     history[:] = ([system] if system else []) + body

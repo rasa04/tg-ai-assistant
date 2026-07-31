@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from pathlib import Path
 
 from assistant.prompts import system_prompt
 from assistant.tools import ToolContext, all_tools, execute_tool, tool, tool_schemas
@@ -68,14 +69,37 @@ class TestShellTool(unittest.TestCase):
 
 
 class TestFileTools(unittest.TestCase):
+    PATH = "/tmp/assistant_tool_test.txt"
+
+    def setUp(self):
+        Path(self.PATH).unlink(missing_ok=True)
+
+    tearDown = setUp
+
     def test_write_then_read_roundtrip(self):
-        path = "/tmp/assistant_tool_test.txt"
         written = asyncio.run(execute_tool(
-            "write_file", {"path": path, "content": "привет"}, ToolContext()
+            "write_file", {"path": self.PATH, "content": "привет"}, ToolContext()
         ))
         self.assertTrue(written.get("success"))
-        read = asyncio.run(execute_tool("read_file", {"path": path}, ToolContext()))
+        read = asyncio.run(execute_tool("read_file", {"path": self.PATH}, ToolContext()))
         self.assertEqual(read.get("content"), "привет")
+
+    def test_overwrite_asks_first(self):
+        asyncio.run(execute_tool(
+            "write_file", {"path": self.PATH, "content": "старое"}, ToolContext()
+        ))
+        blocked = asyncio.run(execute_tool(
+            "write_file", {"path": self.PATH, "content": "новое"}, ToolContext()
+        ))
+        self.assertTrue(blocked.get("confirmation_required"))
+        self.assertEqual(Path(self.PATH).read_text(encoding='utf-8'), "старое")
+
+        approved = asyncio.run(execute_tool(
+            "write_file", {"path": self.PATH, "content": "новое"},
+            ToolContext(confirmed=True),
+        ))
+        self.assertTrue(approved.get("success"))
+        self.assertEqual(Path(self.PATH).read_text(encoding='utf-8'), "новое")
 
     def test_write_to_secret_path_is_refused(self):
         result = asyncio.run(execute_tool(

@@ -1,34 +1,19 @@
-"""Provider registry.
+"""Providers.
 
-Adding a provider: subclass `AIProvider` in a new module, decorate it with
-`@register_provider`, declare `env_keys`, and import it below. Whichever
-providers have a key configured are initialized at startup.
+Adding one: subclass `AIProvider` in a new module, declare `env_keys`, and add
+it to `PROVIDERS`. Whichever providers have a key configured are initialized
+at startup.
 """
 import logging
-from typing import Dict, List, Type
+from typing import Dict
 
-from ..config import settings
 from .base import AIProvider, ChatResult
+from .cerebras import CerebrasProvider
+from .google import GoogleAIProvider
 
 logger = logging.getLogger(__name__)
 
-_REGISTRY: Dict[str, Type[AIProvider]] = {}
-
-
-def register_provider(cls: Type[AIProvider]) -> Type[AIProvider]:
-    _REGISTRY[cls.name] = cls
-    return cls
-
-
-def registered_providers() -> List[Type[AIProvider]]:
-    return list(_REGISTRY.values())
-
-
-from .cerebras import CerebrasProvider  # noqa: E402
-from .google import GoogleAIProvider  # noqa: E402
-
-register_provider(CerebrasProvider)
-register_provider(GoogleAIProvider)
+PROVIDERS = (CerebrasProvider, GoogleAIProvider)
 
 
 async def build_providers() -> Dict[str, AIProvider]:
@@ -36,8 +21,8 @@ async def build_providers() -> Dict[str, AIProvider]:
     fail to start so a single broken key cannot take the bot down."""
     ready: Dict[str, AIProvider] = {}
 
-    for cls in registered_providers():
-        api_key = cls.find_api_key(settings.file_config)
+    for cls in PROVIDERS:
+        api_key = cls.find_api_key()
         if not api_key:
             logger.info('Provider %s skipped: no API key configured', cls.name)
             continue
@@ -62,7 +47,6 @@ __all__ = [
     "ChatResult",
     "CerebrasProvider",
     "GoogleAIProvider",
+    "PROVIDERS",
     "build_providers",
-    "register_provider",
-    "registered_providers",
 ]

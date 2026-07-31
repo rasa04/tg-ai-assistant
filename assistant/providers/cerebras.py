@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 class CerebrasProvider(AIProvider):
     name = "cerebras"
     env_keys = ("CEREBRAS_API_KEY", "CEREBRAS_API_TOKEN")
-    config_keys = ("cerebras_token",)
     preferred_models = ("gpt-oss-120b", "zai-glm-4.7", "gemma-4-31b")
 
     def __init__(self, api_key: str):
@@ -65,10 +64,12 @@ class CerebrasProvider(AIProvider):
                 for call in (getattr(message, 'tool_calls', None) or [])
             ]
             content = message.content or ""
+            tokens = getattr(response.usage, 'total_tokens', 0) or 0
             logger.info(
-                'Cerebras %s -> %d chars, %d tool calls', model, len(content), len(tool_calls)
+                'Cerebras %s -> %d chars, %d tool calls, %d tokens',
+                model, len(content), len(tool_calls), tokens,
             )
-            return ChatResult(text=content, tool_calls=tool_calls)
+            return ChatResult(text=content, tool_calls=tool_calls, tokens=tokens)
 
         except asyncio.TimeoutError:
             logger.error('Cerebras timed out after %ss', settings.provider_timeout)
