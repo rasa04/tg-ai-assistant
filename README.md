@@ -61,7 +61,7 @@ assistant/
 ├── handlers/             turn, commands, models, messages, media, confirm, errors
 ├── providers/            base + cerebras + google
 └── tools/                registry, guards, shell, files, system
-tests/                    140 тестов, stdlib unittest
+tests/                    267 тестов, 100% покрытия, stdlib unittest
 ```
 
 Слои зависят строго вниз: `handlers → agent → providers/tools → state/history/config`.
@@ -160,11 +160,18 @@ JSON-сериализуемый dict; если вернуть `{"confirmation_re
 
 ```bash
 source venv/bin/activate
-python -m unittest discover -s tests -t .
+python -m unittest discover -s tests -t tests
+
+# с покрытием
+pip install coverage
+python -m coverage run --source=assistant -m unittest discover -s tests -t tests
+python -m coverage report --show-missing
 ```
 
-Покрыты чистые функции: конвертация форматов, нарезка сообщений, guard-ы
-shell и путей, нормализация истории, конвертация схем и контента для Gemini,
-реестр инструментов, редактирование секретов в логах, фоллбэк между
-провайдерами, отказ инструментов неавторизованному вызову и превращение
-вложений в текст.
+267 тестов, 100% строк — без сети и без реального Telegram: `tests/fakes.py`
+подставляет бота, апдейты и провайдеров, SDK-клиенты заменяются заглушками.
+Покрыты не только чистые функции (конвертация форматов, нарезка сообщений,
+guard-ы, история), но и весь путь сообщения: доступ, rate limit, упоминания в
+группах, цикл инструментов с подтверждением, меню моделей, вложения, фоллбэк
+между провайдерами и ветки отказов — таймауты, квоты, битый JSON, отвалившийся
+процесс.

@@ -6,3 +6,7 @@ bot.log
 bot.log.*
 bot.stdout.log
 state.pkl
+
+# coverage
+.coverage
+htmlcov/

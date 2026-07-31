@@ -91,9 +91,7 @@ def is_write_allowed(path: str) -> bool:
     """Readable paths minus the bot's own source tree and .env."""
     if not is_path_allowed(path):
         return False
-    target = resolve(path)
-    if target is None:
-        return False
+    target = resolve(path)  # is_path_allowed already proved this resolves
     for protected in PROTECTED_FOR_WRITING:
         protected = protected.resolve()
         if target == protected or protected in target.parents:

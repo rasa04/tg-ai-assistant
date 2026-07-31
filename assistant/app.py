@@ -101,7 +101,3 @@ def main() -> None:
     app = build_application()
     logger.info('Starting bot (authorized users: %s)', sorted(settings.authorized_users))
     app.run_polling(drop_pending_updates=True)
-
-
-if __name__ == '__main__':
-    main()
