@@ -17,7 +17,9 @@ Two ways to authenticate, and the difference matters:
   token (`claude setup-token` / `ant auth login`), whose quota is the
   subscription's own rolling window rather than per-token billing. Anthropic
   documents that path for Claude Code and the Agent SDK, not for arbitrary
-  clients - if it is refused, the API answers 401 and the bot says so.
+  clients - and refuses one here with a bare 429 (no retry-after, `"message":
+  "Error"`), even though `/v1/models` accepts the same token. `chat_completion`
+  tells those two 429s apart so the chat gets the real reason.
 """
 import asyncio
 import json
@@ -225,9 +227,26 @@ class AnthropicProvider(AIProvider):
         except anthropic.RateLimitError as exc:
             self.note_rate_limit(exc)
             logger.warning('Anthropic rate limited: %s', exc)
+            # A real quota 429 carries retry-after. A subscription token gets a
+            # bare one instead: /v1/models answers it, /v1/messages does not.
+            if self.uses_bearer_token() and not self.limit_resets_at:
+                return ChatResult(
+                    error="Claude: токен подписки этот API не обслуживает — он "
+                          "работает только в Claude Code. Нужен ключ с "
+                          "console.anthropic.com в ANTHROPIC_API_KEY."
+                )
             return ChatResult(
                 error=f"Claude: лимит запросов исчерпан.{self.limit_hint()}"
             )
+        except anthropic.BadRequestError as exc:
+            logger.error('Anthropic rejected the request: %s', exc)
+            if "credit balance" in str(exc).lower():
+                return ChatResult(
+                    error="Claude: кончились кредиты. Пополните баланс на "
+                          "console.anthropic.com → Plans & Billing. Подписка "
+                          "Pro/Max на API не распространяется."
+                )
+            return ChatResult(error=friendly_error("Claude", exc))
         except anthropic.AuthenticationError as exc:
             logger.error('Anthropic rejected the credentials: %s', exc)
             return ChatResult(

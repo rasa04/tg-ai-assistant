@@ -53,6 +53,14 @@ def rate_limited(retry_after="1800") -> anthropic.RateLimitError:
     )
 
 
+def bad_request(message: str) -> anthropic.BadRequestError:
+    return anthropic.BadRequestError(
+        message,
+        response=SimpleNamespace(status_code=400, headers={}, request=None),
+        body=None,
+    )
+
+
 class TestToolConversion(unittest.TestCase):
     def test_registered_tools_become_flat_schemas(self):
         tools = AnthropicProvider.convert_tools(tool_schemas())
@@ -169,6 +177,18 @@ class TestChatCompletion(unittest.TestCase):
         provider = with_stub(error=RuntimeError("503 overloaded"))
         self.assertIn("перегружена", run(provider.chat_completion([], "claude-opus-5")).error)
 
+    def test_an_empty_balance_says_where_to_top_up(self):
+        provider = with_stub(error=bad_request(
+            "Your credit balance is too low to access the Anthropic API."
+        ))
+        result = run(provider.chat_completion([], "claude-opus-5"))
+        self.assertIn("кредиты", result.error)
+        self.assertIn("Plans & Billing", result.error)
+
+    def test_other_400s_still_get_the_generic_translation(self):
+        provider = with_stub(error=bad_request("max_tokens: 1000000 > 64000"))
+        self.assertIn("Claude", run(provider.chat_completion([], "claude-opus-5")).error)
+
 
 class TestRateLimitWindow(unittest.TestCase):
     def test_a_429_reports_when_the_window_reopens(self):
@@ -180,9 +200,21 @@ class TestRateLimitWindow(unittest.TestCase):
 
     def test_a_429_without_retry_after_still_answers(self):
         provider = with_stub(error=rate_limited(None))
-        result = run(provider.chat_completion([], "claude-opus-5"))
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-key"}):
+            result = run(provider.chat_completion([], "claude-opus-5"))
         self.assertIn("лимит", result.error.lower())
         self.assertEqual(provider.limit_resets_at, 0.0)
+
+    def test_a_bare_429_on_a_subscription_token_names_the_real_cause(self):
+        # /v1/models takes that token, /v1/messages answers 429 with no
+        # retry-after - the quota text would send the user chasing a limit
+        # that never reopens.
+        provider = with_stub(error=rate_limited(None))
+        env = {"ANTHROPIC_AUTH_TOKEN": "sk-ant-oat01-token"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            result = run(provider.chat_completion([], "claude-opus-5"))
+        self.assertIn("ANTHROPIC_API_KEY", result.error)
+        self.assertNotIn("лимит", result.error.lower())
 
     def test_a_stale_window_stops_being_reported(self):
         provider = AnthropicProvider("key")

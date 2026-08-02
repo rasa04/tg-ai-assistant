@@ -310,15 +310,15 @@ class TestErrorHandler(unittest.TestCase):
         run(errors.error_handler(object(), self.make_context(RuntimeError('boom'))))
 
 
-class TestProviderFallbackInFlow(FlowTestCase):
-    def test_broken_provider_hands_over_mid_conversation(self):
-        broken = FakeProvider(ChatResult(error='RESOURCE_EXHAUSTED'))
+class TestProviderErrorInFlow(FlowTestCase):
+    def test_a_broken_provider_reaches_the_chat_verbatim(self):
+        broken = FakeProvider(ChatResult(error='Claude: кончились кредиты'))
         spare = FakeProvider(ChatResult(text='с запасного'), default_model='m2')
         context = FakeContext(providers={'broken': broken, 'spare': spare})
         message = FakeMessage("вопрос", date=NOW())
         with authorized(1):
             run(messages.handle_message(FakeUpdate(message), context))
-        self.assertEqual(message.replies, ['с запасного'])
+        self.assertEqual(message.replies, ['⚠️ Claude: кончились кредиты'])
 
 
 if __name__ == '__main__':

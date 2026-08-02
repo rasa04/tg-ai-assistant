@@ -74,34 +74,6 @@ async def execute_calls(
     return None
 
 
-async def complete(
-    providers: Dict[str, AIProvider], name: str, model: str,
-    history: List[dict], tools: Optional[List[dict]],
-) -> tuple:
-    """One model request, retried on another provider if this one errors.
-
-    Gemini's free tier is spent after 20 requests a day and answers everything
-    else with RESOURCE_EXHAUSTED; while a second provider is alive there is
-    nothing to bother the user with. Returns (result, name, model) so the
-    caller keeps talking to whoever actually answered.
-    """
-    result = await providers[name].chat_completion(history, model, tools)
-    if not result.error:
-        return result, name, model
-
-    for spare_name, spare in providers.items():
-        if spare_name == name:
-            continue
-        logger.warning(
-            '%s failed (%s), retrying on %s', name, result.error, spare_name
-        )
-        retry = await spare.chat_completion(history, spare.default_model, tools)
-        if not retry.error:
-            return retry, spare_name, spare.default_model
-
-    return result, name, model
-
-
 def pending_command(calls: List[dict]) -> str:
     """The human-readable thing the first parked call wants to do."""
     try:
@@ -129,9 +101,9 @@ async def run_turn(
 
     for _ in range(settings.max_tool_rounds):
         prepare_history(history)
-        result, provider_name, model = await complete(
-            providers, provider_name, model, history, tools
-        )
+        # No fallback to another provider: a silent switch answers as someone
+        # else and hides why the chosen one refused.
+        result = await providers[provider_name].chat_completion(history, model, tools)
         tokens += result.tokens
 
         if result.error:

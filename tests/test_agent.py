@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from assistant import state
-from assistant.agent import complete, execute_calls, resume_turn, run_turn
+from assistant.agent import execute_calls, resume_turn, run_turn
 from assistant.config import settings
 from assistant.handlers.commands import cancel
 from assistant.providers.base import ChatResult
@@ -30,37 +30,18 @@ class FakeProvider:
         return self.results.pop(0) if len(self.results) > 1 else self.results[0]
 
 
-class TestFallback(unittest.TestCase):
-    def test_healthy_provider_is_used_as_is(self):
-        primary = FakeProvider("a", ChatResult(text="ok"))
-        spare = FakeProvider("b", ChatResult(text="unused"))
-        result, name, model = asyncio.run(
-            complete({"a": primary, "b": spare}, "a", "m1", [], None)
-        )
-        self.assertEqual((result.text, name, model), ("ok", "a", "m1"))
+class TestNoFallback(unittest.TestCase):
+    def test_a_broken_provider_is_reported_not_replaced(self):
+        primary = FakeProvider("a", ChatResult(error="кончились кредиты"))
+        spare = FakeProvider("b", ChatResult(text="я за него отвечу"))
+        result = asyncio.run(run_turn(
+            [], {"a": primary, "b": spare}, "a", "m1", 1
+        ))
+        self.assertIn("кончились кредиты", result.text)
+        # The spare must stay untouched: answering as someone else is exactly
+        # what hid the real error before.
         self.assertEqual(spare.calls, [])
-
-    def test_error_falls_back_to_the_other_provider(self):
-        primary = FakeProvider("a", ChatResult(error="RESOURCE_EXHAUSTED"))
-        spare = FakeProvider("b", ChatResult(text="ok"), default_model="m2")
-        result, name, model = asyncio.run(
-            complete({"a": primary, "b": spare}, "a", "m1", [], None)
-        )
-        # The caller must keep talking to whoever answered, on its own model.
-        self.assertEqual((result.text, name, model), ("ok", "b", "m2"))
-
-    def test_all_broken_returns_the_original_error(self):
-        primary = FakeProvider("a", ChatResult(error="first"))
-        spare = FakeProvider("b", ChatResult(error="second"))
-        result, name, _ = asyncio.run(
-            complete({"a": primary, "b": spare}, "a", "m1", [], None)
-        )
-        self.assertEqual((result.error, name), ("first", "a"))
-
-    def test_single_provider_has_nowhere_to_go(self):
-        only = FakeProvider("a", ChatResult(error="down"))
-        result, _, _ = asyncio.run(complete({"a": only}, "a", "m1", [], None))
-        self.assertEqual(result.error, "down")
+        self.assertEqual(result.provider, "a")
 
 
 class TestRunTurn(unittest.TestCase):
