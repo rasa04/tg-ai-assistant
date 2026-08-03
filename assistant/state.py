@@ -9,6 +9,7 @@ PTB hands out three dicts and the difference between them matters:
     user_data['model_options']        list behind the /model menu  persisted
     bot_data['providers']             live clients                 never
     bot_data['tasks'][user_id]        the running turn             never
+    bot_data['locks'][chat, user]     one turn at a time           never
     bot_data['tokens']                counter since startup        never
 
 Everything under bot_data is unpicklable by nature - a socket, an asyncio
@@ -89,6 +90,10 @@ def remember_choice(
         context.user_data['model'] = model
     if options is not None:
         context.user_data['model_options'] = options
+
+
+def model_options(context) -> List[str]:
+    return context.user_data.get('model_options') or []
 
 
 def turn_lock(context, chat_id: int, user_id: int) -> asyncio.Lock:

@@ -7,7 +7,7 @@ at startup.
 import logging
 from typing import Dict
 
-from .base import AIProvider, ChatResult
+from .base import AIProvider
 from .cerebras import CerebrasProvider
 from .claude import AnthropicProvider
 from .google import GoogleAIProvider

@@ -1,8 +1,9 @@
-"""Voice and photo, turned into text.
+"""Voice and photo, turned into a user turn.
 
-Gemini reads audio and images natively; the transcript then travels through
-the ordinary text flow, so history, trimming, tools and the other provider all
-keep working without knowing an attachment was ever involved.
+Gemini reads audio and images natively, and its text travels through the
+ordinary flow - so history, trimming, tools and a provider that cannot see all
+keep working without knowing an attachment was ever involved. A photo also
+carries its bytes along, for the providers that can look at them directly.
 """
 import logging
 from typing import Optional

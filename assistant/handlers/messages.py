@@ -10,7 +10,6 @@ from .. import state
 from ..access import chat_is_allowed, prune_rate_limits, rate_limit_buckets
 from ..config import settings
 from ..formatting import TypingAction
-from ..prompts import system_prompt
 from .confirm import handle_text_confirmation
 from .media import media_to_message
 from .turn import take_turn
@@ -98,18 +97,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         if turn is None:
             return
 
-        history = state.get_history(context, user_id)
-        if not history:
-            history.append({
-                "role": "system",
-                "content": system_prompt(
-                    can_use_tools=user_id in settings.authorized_users
-                ),
-            })
-        history.append(turn)
-
         try:
-            await take_turn(message, context, history, user_id)
+            await take_turn(message, context, turn, user_id)
         except asyncio.CancelledError:
             # /cancel, not a crash: leave quietly, the user already got a reply.
             logger.info('Turn for %s cancelled', user_id)

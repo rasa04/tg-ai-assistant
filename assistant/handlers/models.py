@@ -78,7 +78,7 @@ async def model_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await query.answer(f"Провайдер: {name}")
 
     elif data.startswith("set_model:"):
-        models = context.user_data.get('model_options') or []
+        models = state.model_options(context)
         try:
             model = models[int(data.split(":", 1)[1])]
         except (ValueError, IndexError):
