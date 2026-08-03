@@ -3,6 +3,10 @@
 Adding one: subclass `AIProvider` in a new module, declare `env_keys`, and add
 it to `PROVIDERS`. Whichever providers have a key configured are initialized
 at startup.
+
+The order of `PROVIDERS` is the preference order: the first one that comes up
+becomes the startup default, and the /model menu lists them the same way. It
+only decides the default - a user who has picked their own keeps it.
 """
 import logging
 from typing import Dict
@@ -14,7 +18,7 @@ from .google import GoogleAIProvider
 
 logger = logging.getLogger(__name__)
 
-PROVIDERS = (AnthropicProvider, CerebrasProvider, GoogleAIProvider)
+PROVIDERS = (CerebrasProvider, AnthropicProvider, GoogleAIProvider)
 
 
 async def build_providers() -> Dict[str, AIProvider]:
