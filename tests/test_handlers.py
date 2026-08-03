@@ -4,16 +4,24 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+from telegram.error import BadRequest
+
 from assistant import state
 from assistant.access import chat_cache, rate_limit_buckets
 from assistant.handlers import commands, confirm, errors, messages, models, turn
 from assistant.providers.base import ChatResult
+from assistant.tools import tool
+from assistant.tools.registry import _REGISTRY
 from fakes import (
     FakeBot, FakeContext, FakeMessage, FakeProvider, FakeQuery, FakeUpdate,
     authorized, run,
 )
 
 NOW = lambda: datetime.now(timezone.utc)  # noqa: E731
+
+# The token deliver() puts on the buttons and into the parked calls, so a tap
+# on a superseded card cannot approve whatever replaced it.
+TOKEN = "t1"
 
 
 def tool_call(command: str = "rm -rf /tmp/x", call_id: str = "a") -> dict:
@@ -79,13 +87,13 @@ class TestMessageFlow(FlowTestCase):
 
     def test_a_new_message_cancels_a_parked_confirmation(self):
         context = FakeContext()
-        state.set_pending(context, 1, [tool_call()])
+        state.set_pending(context, 1, [tool_call()], TOKEN)
         self.send(FakeMessage("не про это", date=NOW()), context)
         self.assertIsNone(state.peek_pending(context, 1))
 
     def test_confirmation_word_resumes_instead_of_starting_a_turn(self):
         context = FakeContext()
-        state.set_pending(context, 1, [tool_call("printf ok")])
+        state.set_pending(context, 1, [tool_call("printf ok")], TOKEN)
         message = FakeMessage("нет", date=NOW())
         self.send(message, context)
         self.assertIn("отменено", message.replies[0].lower())
@@ -116,6 +124,53 @@ class TestMessageFlow(FlowTestCase):
         with authorized(1):
             run(messages.handle_message(FakeUpdate(message, chat_id=-100), context))
         self.assertEqual(message.replies, ["ответ"])
+
+    def test_a_bare_yes_in_a_group_confirms_nothing(self):
+        # Confirming is the most privileged thing the bot does, and it was the
+        # one path that skipped the addressing rule: "да" typed at a colleague,
+        # no mention, no reply, used to run the parked command.
+        context = FakeContext()
+        state.set_pending(context, 1, [tool_call("printf ok")], TOKEN)
+        message = FakeMessage("да", date=NOW(), chat_id=-100)
+        with authorized(1):
+            run(messages.handle_message(
+                FakeUpdate(message, user_id=1, chat_id=-100), context))
+        self.assertEqual(message.replies, [])
+        self.assertIsNotNone(state.peek_pending(context, 1))
+
+    def test_a_yes_replying_to_the_bot_in_a_group_still_confirms(self):
+        # The ⚠️ card is the bot's own message, so answering it is addressed.
+        context = FakeContext()
+        state.set_pending(context, 1, [tool_call("printf ok")], TOKEN)
+        reply_to = SimpleNamespace(from_user=SimpleNamespace(id=42))
+        message = FakeMessage("да", date=NOW(), chat_id=-100,
+                              reply_to_message=reply_to)
+        with authorized(1):
+            run(messages.handle_message(
+                FakeUpdate(message, user_id=1, chat_id=-100), context))
+        self.assertEqual(message.replies, ["ответ"])
+
+    def test_the_system_prompt_is_rebuilt_every_turn(self):
+        # It is a function of the tool registry and of who is authorized, while
+        # the history holding it is pickled to disk. Seeded once, a newly
+        # registered tool never reached a dialogue that had already started -
+        # even though run_turn sends its schema from the very next turn.
+        context = FakeContext()
+        self.send(FakeMessage("привет", date=NOW()), context)
+        before = state.get_history(context, 1)[0]["content"]
+
+        @tool(name="probe_tool", hint="проверка", description="probe")
+        async def _probe(args, ctx):
+            return {}
+
+        try:
+            self.send(FakeMessage("ещё раз", date=NOW()), context)
+            after = state.get_history(context, 1)[0]["content"]
+        finally:
+            _REGISTRY.pop("probe_tool", None)
+
+        self.assertNotIn("probe_tool", before)
+        self.assertIn("probe_tool", after)
 
     def test_text_mention_of_the_bot_counts_too(self):
         entity = SimpleNamespace(type="text_mention", offset=0, length=4,
@@ -150,26 +205,41 @@ class TestTurnDelivery(unittest.TestCase):
         run(turn.deliver(message, context, 1, result))
         self.assertEqual(message.replies, ["готово"])
 
+    def test_a_confirmation_nobody_could_see_is_never_armed(self):
+        # Telegram rejects a reply over 4096 chars. Parking before sending left
+        # a live confirmation with nothing on screen describing it, and a later
+        # "да" ran it blind.
+        class Failing(FakeMessage):
+            async def reply_text(self, text, **kwargs):
+                raise BadRequest("Message is too long")
+
+        context, message = FakeContext(), Failing()
+        result = SimpleNamespace(text="", confirm="rm -rf /tmp/x",
+                                 pending=[tool_call()], tokens=0)
+        with self.assertRaises(BadRequest):
+            run(turn.deliver(message, context, 1, result))
+        self.assertIsNone(state.peek_pending(context, 1))
+
 
 class TestConfirmCallback(unittest.TestCase):
     def test_button_without_anything_pending(self):
-        query = FakeQuery("tool_confirm:yes")
+        query = FakeQuery(f"tool_confirm:yes:{TOKEN}")
         run(confirm.confirm_callback(FakeUpdate(callback_query=query), FakeContext()))
         self.assertEqual(query.answers, ["Нечего подтверждать"])
 
     def test_expired_request_is_refused(self):
         context = FakeContext()
-        state.set_pending(context, 1, [tool_call()])
+        state.set_pending(context, 1, [tool_call()], TOKEN)
         context.chat_data['pending'][1]['ts'] = 0.0  # long ago
-        query = FakeQuery("tool_confirm:yes")
+        query = FakeQuery(f"tool_confirm:yes:{TOKEN}")
         run(confirm.confirm_callback(FakeUpdate(callback_query=query), context))
         self.assertEqual(query.answers, ["Запрос устарел"])
         self.assertIsNone(state.peek_pending(context, 1))
 
     def test_denial_reports_and_resumes(self):
         context = FakeContext()
-        state.set_pending(context, 1, [tool_call()])
-        query = FakeQuery("tool_confirm:no")
+        state.set_pending(context, 1, [tool_call()], TOKEN)
+        query = FakeQuery(f"tool_confirm:no:{TOKEN}")
         with authorized(1):
             run(confirm.confirm_callback(FakeUpdate(callback_query=query), context))
         self.assertTrue(query.markup_removed)
@@ -177,8 +247,8 @@ class TestConfirmCallback(unittest.TestCase):
 
     def test_approval_runs_the_command(self):
         context = FakeContext()
-        state.set_pending(context, 1, [tool_call("printf ok")])
-        query = FakeQuery("tool_confirm:yes")
+        state.set_pending(context, 1, [tool_call("printf ok")], TOKEN)
+        query = FakeQuery(f"tool_confirm:yes:{TOKEN}")
         with authorized(1):
             run(confirm.confirm_callback(FakeUpdate(callback_query=query), context))
         self.assertEqual(query.answers, ["Выполняю…"])
@@ -186,10 +256,56 @@ class TestConfirmCallback(unittest.TestCase):
 
     def test_expired_text_confirmation_is_not_consumed(self):
         context = FakeContext()
-        state.set_pending(context, 1, [tool_call()])
+        state.set_pending(context, 1, [tool_call()], TOKEN)
         context.chat_data['pending'][1]['ts'] = 0.0
         update = FakeUpdate(FakeMessage("да"))
         self.assertFalse(run(confirm.handle_text_confirmation(update, context, 1)))
+
+    def test_a_typed_yes_runs_the_command(self):
+        # The suite had button-approve, button-deny and text-deny; without this
+        # cell `approved = word in CONFIRM_WORDS` could be pinned to False and
+        # every verbal approval would silently become a denial, all green.
+        context = FakeContext()
+        state.set_pending(context, 1, [tool_call("printf ok")], TOKEN)
+        message = FakeMessage("да")
+        with authorized(1):
+            consumed = run(confirm.handle_text_confirmation(
+                FakeUpdate(message), context, 1))
+        self.assertTrue(consumed)
+        self.assertEqual(message.replies, ["ответ"])
+
+    def test_a_button_from_a_superseded_prompt_approves_nothing(self):
+        # The old card keeps its keyboard on screen - only the one actually
+        # answered is stripped - so without the token it would approve whatever
+        # is parked now, not the command printed on it.
+        context = FakeContext()
+        state.set_pending(context, 1, [tool_call("rm -rf /tmp/new")], "t2")
+        query = FakeQuery(f"tool_confirm:yes:{TOKEN}")
+        with authorized(1):
+            run(confirm.confirm_callback(FakeUpdate(callback_query=query), context))
+        self.assertIn("неактуал", query.answers[0])
+        self.assertEqual(query.message.replies, [])
+        # and the live confirmation is still there, untouched
+        self.assertEqual(state.peek_pending(context, 1)['token'], "t2")
+
+    def test_a_double_tap_is_answered_twice_without_crashing(self):
+        # Both taps arrive as concurrent updates and both used to pass the
+        # check, leaving the loser to subscript a pending the winner had
+        # already consumed - a TypeError shown as "Внутренняя ошибка".
+        async def scenario():
+            context = FakeContext()
+            state.set_pending(context, 1, [tool_call("printf ok")], TOKEN)
+            queries = [FakeQuery(f"tool_confirm:yes:{TOKEN}") for _ in range(2)]
+            await asyncio.gather(*(
+                confirm.confirm_callback(FakeUpdate(callback_query=q), context)
+                for q in queries
+            ))
+            return queries
+
+        with authorized(1):
+            first, second = run(scenario())
+        self.assertEqual(first.answers, ["Выполняю…"])
+        self.assertEqual(second.answers, ["Нечего подтверждать"])
 
 
 class TestCommands(unittest.TestCase):
@@ -322,10 +438,6 @@ class TestProviderErrorInFlow(FlowTestCase):
         self.assertEqual(message.replies, ['⚠️ Claude: кончились кредиты'])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class TestTurnLock(FlowTestCase):
     """The lock's whole job: one dialogue answers one turn at a time."""
 
@@ -372,3 +484,40 @@ class TestTurnLock(FlowTestCase):
         self.assertIs(state.turn_lock(context, 1, 1), first)
         self.assertIsNot(state.turn_lock(context, 2, 1), first)
         self.assertIsNot(state.turn_lock(context, 1, 2), first)
+
+    def test_a_newer_message_clears_the_confirmation_an_older_turn_parks(self):
+        """The clear has to happen under the lock, like the parking does.
+
+        Outside it, a message arriving mid-turn cleared a pending that had not
+        been set yet - then the older turn parked `rm -rf`, and a "да" the user
+        meant for the newer answer ran it.
+        """
+        class SlowProvider(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.turns = 0
+
+            async def chat_completion(self, messages, model, tools=None):
+                self.turns += 1
+                await asyncio.sleep(0.05)
+                # Only the first turn asks to run something dangerous.
+                if self.turns == 1:
+                    return ChatResult(tool_calls=[tool_call("rm -rf /tmp/x")])
+                return ChatResult(text='ответ')
+
+        context = FakeContext(providers={'fake': SlowProvider()})
+        first = FakeMessage("почисти логи", date=NOW())
+        second = FakeMessage("нет, покажи диск", date=NOW())
+
+        async def both():
+            with authorized(1):
+                await asyncio.gather(
+                    messages.handle_message(FakeUpdate(first), context),
+                    messages.handle_message(FakeUpdate(second), context),
+                )
+
+        asyncio.run(both())
+
+        self.assertIn("rm -rf /tmp/x", first.replies[0])
+        self.assertEqual(second.replies, ["ответ"])
+        self.assertIsNone(state.peek_pending(context, 1))

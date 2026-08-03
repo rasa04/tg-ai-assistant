@@ -1,5 +1,4 @@
 import unittest
-from pathlib import Path
 
 from assistant.config import PACKAGE_DIR, PROJECT_ROOT
 from assistant.tools.guards import (
@@ -40,6 +39,28 @@ class TestCommandGuard(unittest.TestCase):
         self.assertFalse(is_command_allowed("cat .env"))
         self.assertFalse(is_command_allowed("cat ~/.ssh/id_rsa"))
         self.assertFalse(is_command_allowed("cat /tmp/credentials.json"))
+
+    def test_a_secret_spelled_around_the_regex_is_still_caught(self):
+        # The guard used to read the raw string while the shell read the
+        # expanded one, so every non-literal spelling of .env sailed through as
+        # an unconfirmed whitelisted read and printed the keys into the chat.
+        env = str(PROJECT_ROOT / ".env")
+        for spelling in (env.replace(".env", ".en?"),      # glob
+                         env.replace(".env", '.e""nv'),    # quote removal
+                         env.replace(".env", ".[e]nv"),    # character class
+                         env.replace(".env", r".e\nv")):   # backslash escape
+            self.assertFalse(is_command_allowed(f"cat {spelling}"), spelling)
+        # ANSI-C quoting spells any byte it likes: $'\x2e\x65\x6e\x76' is .env.
+        self.assertFalse(is_command_allowed(r"cat $'\x2e\x65\x6e\x76'"))
+
+    def test_shell_history_needs_confirmation(self):
+        # Outside every allowed root, so nothing else stops it, and it is full
+        # of pasted tokens and exported keys.
+        self.assertFalse(is_command_allowed("cat ~/.zsh_history"))
+        self.assertFalse(is_command_allowed("grep -i token ~/.bash_history"))
+
+    def test_unbalanced_quotes_are_not_run_unattended(self):
+        self.assertFalse(is_command_allowed('cat "oops'))
 
     def test_ordinary_paths_are_not_false_positives(self):
         self.assertTrue(is_command_allowed("cat /tmp/tokenizer.py"))
@@ -97,8 +118,16 @@ class TestWriteGuard(unittest.TestCase):
     def test_unreadable_path_is_not_writable(self):
         self.assertFalse(is_write_allowed("/etc/hosts"))
 
-    def test_project_file_outside_package_is_writable(self):
-        self.assertTrue(is_write_allowed(str(PROJECT_ROOT / "notes.md")))
+    def test_nothing_in_the_bots_own_tree_is_writable(self):
+        # Not just the package: a new .pth in the venv beside it is code the
+        # next start executes, and write_file only asks before *overwriting*,
+        # so creating one would never have prompted.
+        for path in ("notes.md", "bot.py", "state.pkl",
+                     "venv/lib/python3.13/site-packages/evil.pth"):
+            self.assertFalse(is_write_allowed(str(PROJECT_ROOT / path)), path)
+
+    def test_work_directories_are_still_writable(self):
+        self.assertTrue(is_write_allowed("/tmp/notes.md"))
 
 
 if __name__ == '__main__':

@@ -8,7 +8,7 @@ PTB hands out three dicts and the difference between them matters:
     user_data['provider'|'model']     personal pick                persisted
     user_data['model_options']        list behind the /model menu  persisted
     bot_data['providers']             live clients                 never
-    bot_data['tasks'][user_id]        the running turn             never
+    bot_data['tasks'][chat, user]     the running turn             never
     bot_data['locks'][chat, user]     one turn at a time           never
     bot_data['tokens']                counter since startup        never
 
@@ -47,10 +47,18 @@ def prune_histories(context) -> None:
         forget(context, user_id)
 
 
-def set_pending(context, user_id: int, calls: List[dict]) -> None:
+def set_pending(context, user_id: int, calls: List[dict], token: str) -> None:
+    """Parks tool calls waiting for a yes.
+
+    `token` names the prompt these calls were drawn for. Only one set is parked
+    per user, so without it the ✅ on an older, superseded card would approve
+    whatever is parked when it is finally tapped - a different command from the
+    one printed on that message.
+    """
     context.chat_data.setdefault('pending', {})[user_id] = {
         'calls': calls,
         'ts': time.time(),
+        'token': token,
     }
 
 
@@ -111,13 +119,19 @@ def turn_lock(context, chat_id: int, user_id: int) -> asyncio.Lock:
     )
 
 
-def park_task(context, user_id: int, task: Any) -> None:
-    """Remembers the turn in flight so /cancel can interrupt it."""
-    context.bot_data.setdefault('tasks', {})[user_id] = task
+def park_task(context, chat_id: int, user_id: int, task: Any) -> None:
+    """Remembers the turn in flight so /cancel can interrupt it.
+
+    Keyed like the lock, and parked only once that lock is held. On user_id
+    alone a second message overwrote the entry of the turn still running, so
+    /cancel killed the one merely queued and let the live one finish; and the
+    same person talking in a DM and in a group shared a single slot.
+    """
+    context.bot_data.setdefault('tasks', {})[(chat_id, user_id)] = task
 
 
-def take_task(context, user_id: int) -> Any:
-    return context.bot_data.get('tasks', {}).pop(user_id, None)
+def take_task(context, chat_id: int, user_id: int) -> Any:
+    return context.bot_data.get('tasks', {}).pop((chat_id, user_id), None)
 
 
 def add_tokens(context, tokens: int) -> None:

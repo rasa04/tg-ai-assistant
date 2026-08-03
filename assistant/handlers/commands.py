@@ -71,7 +71,7 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Interrupts a turn in flight - a model call can take a minute and a half."""
     user_id = update.effective_user.id
     state.take_pending(context, user_id)
-    task = state.take_task(context, user_id)
+    task = state.take_task(context, update.effective_chat.id, user_id)
 
     if task is None or task.done():
         await update.message.reply_text('Нечего прерывать.')

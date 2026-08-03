@@ -17,16 +17,15 @@ from .turn import take_turn
 logger = logging.getLogger(__name__)
 
 
-async def is_addressed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+def is_addressed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     """In groups the bot only answers on mention or reply to its own message."""
     message = update.message
-    bot_me = context.bot_data.get('bot_me')
-    if not bot_me:
-        bot_me = await context.bot.get_me()
-        context.bot_data['bot_me'] = bot_me
+    # PTB fetched and cached this during Application.initialize(); asking the
+    # API again per process was a round trip for something already in hand.
+    bot_id, username = context.bot.id, (context.bot.username or '').lower()
 
     if message.reply_to_message and message.reply_to_message.from_user:
-        if message.reply_to_message.from_user.id == bot_me.id:
+        if message.reply_to_message.from_user.id == bot_id:
             return True
 
     # A photo carries its mention in the caption, not in text.
@@ -34,9 +33,9 @@ async def is_addressed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bo
     for entity in message.entities or message.caption_entities or []:
         if entity.type == "mention":
             mention = body[entity.offset:entity.offset + entity.length]
-            if mention.lstrip('@').lower() == (bot_me.username or '').lower():
+            if mention.lstrip('@').lower() == username:
                 return True
-        elif entity.type == "text_mention" and entity.user and entity.user.id == bot_me.id:
+        elif entity.type == "text_mention" and entity.user and entity.user.id == bot_id:
             return True
 
     logger.info('Message in chat %s is not addressed to the bot', update.effective_chat.id)
@@ -66,17 +65,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         logger.info('Chat %s not allowed for user %s', chat_id, user_id)
         return
 
-    if await handle_text_confirmation(update, context, user_id):
+    # Checked before the rate limit: group chatter aimed at other people must
+    # not burn through the sender's quota. And before the confirmation, because
+    # confirming is the most privileged thing the bot does: "да" and "ок" are
+    # ordinary group filler aimed at humans, and one of them used to run a
+    # parked shell command from a message never addressed to the bot.
+    if chat_id != user_id and not is_addressed(update, context):
         return
 
-    # Anything else means the moment has passed: without this the parked call
-    # lives for confirmation_ttl, and a casual "да" minutes later runs a command
-    # nobody remembers asking for.
-    state.take_pending(context, user_id)
-
-    # Checked before the rate limit: group chatter aimed at other people must
-    # not burn through the sender's quota.
-    if chat_id != user_id and not await is_addressed(update, context):
+    if await handle_text_confirmation(update, context, user_id):
         return
 
     if not rate_limit_buckets[user_id].allow():
@@ -85,8 +82,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     prune_rate_limits()
     state.prune_histories(context)
-
-    state.park_task(context, user_id, asyncio.current_task())
 
     async with TypingAction(context.bot, chat_id):
         # Downloading and reading an attachment costs a request, so it happens
@@ -98,10 +93,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             return
 
         try:
+            # take_turn parks itself for /cancel once it holds the lock - not
+            # here, where a turn still queued behind another would register as
+            # the cancellable one.
             await take_turn(message, context, turn, user_id)
         except asyncio.CancelledError:
             # /cancel, not a crash: leave quietly, the user already got a reply.
             logger.info('Turn for %s cancelled', user_id)
             raise
-        finally:
-            state.take_task(context, user_id)

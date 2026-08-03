@@ -47,12 +47,25 @@ def with_stub(response=None, error=None) -> AnthropicProvider:
 
 
 def rate_limited(retry_after="1800") -> anthropic.RateLimitError:
-    response = SimpleNamespace(
-        status_code=429, headers={"retry-after": retry_after}, request=None
-    )
+    # Headers built the way httpx builds them: a missing retry-after is an
+    # absent key. Passing {"retry-after": None} instead made the bare 429 look
+    # like a TypeError, which is the only reason the subscription branch used
+    # to appear covered - httpx rejects a None header value outright.
+    headers = {"retry-after": retry_after} if retry_after is not None else {}
+    response = SimpleNamespace(status_code=429, headers=headers, request=None)
     return anthropic.RateLimitError(
         "rate limited", response=response, body=None
     )
+
+
+class TestRetryAfter(unittest.TestCase):
+    def test_a_date_shaped_retry_after_is_treated_as_no_window(self):
+        # RFC 9110 allows the HTTP-date form. int() chokes on it, and the
+        # fallback has to leave the window unset rather than crash the turn.
+        provider = AnthropicProvider("key")
+        provider.note_rate_limit(rate_limited("Wed, 21 Oct 2015 07:28:00 GMT"))
+        self.assertEqual(provider.limit_resets_at, 0.0)
+        self.assertEqual(provider.limit_hint(), "")
 
 
 def bad_request(message: str) -> anthropic.BadRequestError:
@@ -95,9 +108,13 @@ class TestHistoryConversion(unittest.TestCase):
         self.assertIs(messages[1]["content"], raw)
 
     def test_a_foreign_turn_degrades_to_text(self):
+        # `_raw` is present and must still be ignored: it belongs to another
+        # provider, and replaying it verbatim is a 400 on the first turn after
+        # /model. Without it here the guard could be deleted unnoticed.
         messages = AnthropicProvider.to_messages([
             {"role": "user", "content": "hi"},
             {"role": "assistant", "content": "", "_provider": "cerebras",
+             "_raw": [block("text", text="чужое")],
              "tool_calls": [{"id": "a", "type": "function",
                              "function": {"name": "run_shell", "arguments": "{}"}}]},
         ])
@@ -106,13 +123,32 @@ class TestHistoryConversion(unittest.TestCase):
     def test_tool_results_travel_as_user_blocks(self):
         messages = AnthropicProvider.to_messages([
             {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "_provider": "anthropic",
+             "_raw": [block("tool_use", id="toolu_1")],
+             "tool_calls": [{"id": "toolu_1", "type": "function",
+                             "function": {"name": "run_shell", "arguments": "{}"}}]},
             {"role": "tool", "tool_call_id": "toolu_1", "name": "run_shell",
              "content": '{"stdout": "ok"}'},
         ])
-        result = messages[1]["content"][0]
-        self.assertEqual(messages[1]["role"], "user")
+        result = messages[2]["content"][0]
+        self.assertEqual(messages[2]["role"], "user")
         self.assertEqual(result["type"], "tool_result")
         self.assertEqual(result["tool_use_id"], "toolu_1")
+
+    def test_a_foreign_tool_result_becomes_text_not_an_orphan_block(self):
+        # The call it answers came from google and degraded to text, so there
+        # is no tool_use block to attach to - and a lone tool_result is a 400
+        # that repeats on every turn until /reset.
+        messages = AnthropicProvider.to_messages([
+            {"role": "user", "content": "покажи диск"},
+            {"role": "assistant", "content": "", "_provider": "google",
+             "tool_calls": [{"id": "call_0", "type": "function",
+                             "function": {"name": "run_shell", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "call_0", "name": "run_shell",
+             "content": '{"stdout": "/dev/disk1"}'},
+        ])
+        self.assertTrue(all(isinstance(m["content"], str) for m in messages))
+        self.assertIn("/dev/disk1", messages[2]["content"])
 
     def test_empty_turns_are_dropped(self):
         messages = AnthropicProvider.to_messages([
@@ -315,10 +351,6 @@ class TestModelListing(unittest.TestCase):
 
 async def _noop(closed):
     closed.append("closed")
-
-
-if __name__ == '__main__':
-    unittest.main()
 
 
 class TestImageInput(unittest.TestCase):

@@ -13,15 +13,15 @@ from assistant.providers.base import ChatResult
 
 
 class FakeBot:
+    # PTB resolves both during Application.initialize() and exposes them
+    # synchronously; the handlers read them the same way.
     def __init__(self, username: str = 'rickbot', member_status: str = 'member'):
+        self.id = 42
         self.username = username
         self.member_status = member_status
         self.actions: list = []
         self.sent: list = []
         self.commands: Optional[list] = None
-
-    async def get_me(self):
-        return SimpleNamespace(id=42, username=self.username)
 
     async def send_chat_action(self, chat_id, action):
         self.actions.append((chat_id, action))

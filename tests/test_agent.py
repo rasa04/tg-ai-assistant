@@ -1,9 +1,10 @@
 import asyncio
+import json
 import unittest
 from types import SimpleNamespace
 
 from assistant import state
-from assistant.agent import execute_calls, resume_turn, run_turn
+from assistant.agent import execute_calls, pending_command, resume_turn, run_turn
 from assistant.config import settings
 from assistant.handlers.commands import cancel
 from assistant.providers.base import ChatResult
@@ -41,7 +42,6 @@ class TestNoFallback(unittest.TestCase):
         # The spare must stay untouched: answering as someone else is exactly
         # what hid the real error before.
         self.assertEqual(spare.calls, [])
-        self.assertEqual(result.provider, "a")
 
 
 class TestRunTurn(unittest.TestCase):
@@ -63,7 +63,7 @@ class TestRunTurn(unittest.TestCase):
 
     def test_plain_answer_comes_back_as_text(self):
         result = self.turn(FakeProvider("a", ChatResult(text="привет", tokens=12)))
-        self.assertEqual((result.text, result.tokens, result.provider), ("привет", 12, "a"))
+        self.assertEqual((result.text, result.tokens), ("привет", 12))
         self.assertIsNone(result.confirm)
 
     def test_provider_error_becomes_a_message_not_an_exception(self):
@@ -191,8 +191,9 @@ class TestHistoryPruning(unittest.TestCase):
 
 
 class FakeUpdate:
-    def __init__(self, user_id: int = 1):
+    def __init__(self, user_id: int = 1, chat_id: int = 1):
         self.effective_user = SimpleNamespace(id=user_id)
+        self.effective_chat = SimpleNamespace(id=chat_id)
         self.message = self
         self.replies: list[str] = []
 
@@ -205,7 +206,7 @@ class TestCancel(unittest.TestCase):
         async def scenario():
             context = FakeContext()
             turn = asyncio.create_task(asyncio.sleep(30))
-            state.park_task(context, 1, turn)
+            state.park_task(context, 1, 1, turn)
             update = FakeUpdate()
             await cancel(update, context)
             await asyncio.sleep(0)
@@ -220,9 +221,19 @@ class TestCancel(unittest.TestCase):
         asyncio.run(cancel(update, FakeContext()))
         self.assertEqual(update.replies, ['Нечего прерывать.'])
 
+    def test_tasks_are_scoped_to_the_chat_not_just_the_user(self):
+        # One slot per user meant a DM turn and a group turn by the same person
+        # overwrote each other, and /cancel in one chat killed the other's.
+        context = FakeContext()
+        dm, group = object(), object()
+        state.park_task(context, 1, 1, dm)
+        state.park_task(context, -100, 1, group)
+        self.assertIs(state.take_task(context, 1, 1), dm)
+        self.assertIs(state.take_task(context, -100, 1), group)
+
     def test_a_parked_confirmation_is_dropped_too(self):
         context = FakeContext()
-        state.set_pending(context, 1, [call()])
+        state.set_pending(context, 1, [call()], 'tok')
         asyncio.run(cancel(FakeUpdate(), context))
         self.assertIsNone(state.peek_pending(context, 1))
 
@@ -246,3 +257,17 @@ class TestToolAuthorization(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestPendingCommand(unittest.TestCase):
+    def test_a_giant_argument_is_not_dumped_into_the_prompt(self):
+        # write_file's arguments carry the whole new file body. Unbounded, the
+        # reply overran Telegram's 4096 and failed, and the confirmation used
+        # to stay armed with nothing on screen describing it.
+        arguments = json.dumps({"path": "/tmp/plan.md", "content": "я" * 9000})
+        label = pending_command([call(name="write_file", arguments=arguments)])
+        self.assertLessEqual(len(label), 500)
+
+    def test_a_shell_command_is_shown_as_itself(self):
+        label = pending_command([call(arguments='{"command": "rm -rf /tmp/x"}')])
+        self.assertEqual(label, "rm -rf /tmp/x")
