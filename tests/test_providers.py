@@ -170,3 +170,23 @@ class TestGeminiContentConversion(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestGeminiImageInput(unittest.TestCase):
+    def test_pixels_replace_the_stored_description(self):
+        contents = GoogleAIProvider.to_contents([{
+            "role": "user", "content": "[фото] чужое описание",
+            "_image": {"data": b"jpeg", "mime": "image/jpeg", "caption": "что тут?"},
+        }])
+        parts = contents[0].parts
+        self.assertEqual(parts[0].inline_data.data, b"jpeg")
+        self.assertEqual(parts[0].inline_data.mime_type, "image/jpeg")
+        self.assertEqual(parts[1].text, "что тут?")
+        self.assertEqual(len(parts), 2)
+
+    def test_a_photo_without_a_caption_is_just_the_image(self):
+        contents = GoogleAIProvider.to_contents([{
+            "role": "user", "content": "[фото] описание",
+            "_image": {"data": b"jpeg", "mime": "image/jpeg", "caption": ""},
+        }])
+        self.assertEqual(len(contents[0].parts), 1)

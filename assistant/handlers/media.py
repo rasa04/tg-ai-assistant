@@ -11,6 +11,9 @@ logger = logging.getLogger(__name__)
 
 # Bot API refuses to hand over anything larger anyway.
 MAX_MEDIA_BYTES = 20 * 1024 * 1024
+# Claude rejects a base64 image over 5MB; past this the description is all the
+# model gets, which is what every provider did before pixels were passed along.
+MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
 VOICE_PROMPT = "Расшифруй речь дословно. Верни только текст, без комментариев."
 PHOTO_PROMPT = (
@@ -19,9 +22,14 @@ PHOTO_PROMPT = (
 )
 
 
-async def media_to_text(message, providers: dict) -> Optional[str]:
+async def media_to_message(message, providers: dict) -> Optional[dict]:
     """Returns the user turn for a voice/photo message, None if there is nothing
-    to read - having already told the user why."""
+    to read - having already told the user why.
+
+    A photo travels twice: as Gemini's description in `content`, and as the
+    bytes themselves under `_image`. Providers that can see get the real
+    pixels; the rest fall back to the description and keep working.
+    """
     voice = message.voice or message.audio
     photo = message.photo[-1] if message.photo else None
     if not voice and not photo:
@@ -62,7 +70,10 @@ async def media_to_text(message, providers: dict) -> Optional[str]:
 
     logger.info('Read %s: %d bytes -> %d chars', label, len(data), len(described))
     caption = (message.caption or '').strip()
-    # ponytail: the model sees Gemini's description, not the image itself. If a
-    # turn ever needs the real pixels, keep media parts in history and hand them
-    # to whichever provider can take them.
-    return f"[{label}] {described}" + (f"\n{caption}" if caption else "")
+    turn: dict = {
+        "role": "user",
+        "content": f"[{label}] {described}" + (f"\n{caption}" if caption else ""),
+    }
+    if photo and len(data) <= MAX_IMAGE_BYTES:
+        turn["_image"] = {"data": data, "mime": mime, "caption": caption}
+    return turn

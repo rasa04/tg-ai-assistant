@@ -15,6 +15,7 @@ Everything under bot_data is unpicklable by nature - a socket, an asyncio
 Task - which is why persistence is configured to skip it. Reach for these
 functions instead of the raw dicts, and that rule stays in one place.
 """
+import asyncio
 import time
 from typing import Any, List, Optional
 
@@ -92,6 +93,21 @@ def remember_choice(
 
 def model_options(context) -> List[str]:
     return context.user_data.get('model_options') or []
+
+
+def turn_lock(context, chat_id: int, user_id: int) -> asyncio.Lock:
+    """Serialises one dialogue's turns.
+
+    Updates run concurrently, so two quick messages would otherwise drive two
+    turns through the same history list and interleave their tool blocks -
+    leaving tool calls whose results belong to the other turn. Lives in
+    bot_data because a Lock cannot be pickled.
+    """
+    # ponytail: never evicted - a Lock per (chat, user) is tiny and the dict
+    # dies with the process. Prune alongside histories if it ever shows up.
+    return context.bot_data.setdefault('locks', {}).setdefault(
+        (chat_id, user_id), asyncio.Lock()
+    )
 
 
 def park_task(context, user_id: int, task: Any) -> None:

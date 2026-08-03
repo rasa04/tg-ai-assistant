@@ -70,6 +70,10 @@ class Settings:
     # Providers
     provider_timeout: float = 90.0
     model_list_ttl: int = 600
+    # Claude only, and off unless set: thinking depth and token spend, one of
+    # low/medium/high/xhigh/max. The API defaults to `high`, which is more than
+    # a chat needs once the tokens are billed.
+    claude_effort: str = ''
 
     # Tools
     shell_timeout_default: int = 30
@@ -93,6 +97,7 @@ class Settings:
             confirmation_ttl=_env_int('CONFIRMATION_TTL', 300),
             provider_timeout=_env_float('PROVIDER_TIMEOUT', 90.0),
             model_list_ttl=_env_int('MODEL_LIST_TTL', 600),
+            claude_effort=os.getenv('ANTHROPIC_EFFORT', '').strip(),
             shell_timeout_default=_env_int('SHELL_TIMEOUT_DEFAULT', 30),
             shell_timeout_max=_env_int('SHELL_TIMEOUT_MAX', 120),
         )

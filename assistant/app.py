@@ -49,8 +49,7 @@ def build_application():
         # Without this PTB handles one update at a time, so a 90s model call or
         # a 120s shell command freezes the bot for everyone - /reset and the
         # cancel button included.
-        # ponytail: no lock on a user's history; add a per-user asyncio.Lock if
-        # parallel messages from the same user start interleaving tool blocks.
+        # One dialogue's turns are serialised anyway - see state.turn_lock.
         .concurrent_updates(True)
         # Conversations survive a restart. bot_data is excluded on purpose: it
         # holds live provider clients, and a socket cannot be pickled.

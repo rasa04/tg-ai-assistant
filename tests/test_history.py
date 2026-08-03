@@ -115,3 +115,27 @@ class TestMessageHelpers(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestStaleImages(unittest.TestCase):
+    def test_only_the_newest_photo_keeps_its_pixels(self):
+        history = [
+            {"role": "user", "content": "[фото] первое", "_image": {"data": b"a"}},
+            {"role": "assistant", "content": "вижу"},
+            {"role": "user", "content": "[фото] второе", "_image": {"data": b"b"}},
+        ]
+        prepare_history(history)
+        self.assertNotIn("_image", history[0])
+        self.assertEqual(history[2]["_image"], {"data": b"b"})
+
+    def test_pixels_survive_a_tool_round(self):
+        # prepare_history runs again on every tool round; the photo the user
+        # just sent must still be there when the model comes back for it.
+        history = [
+            {"role": "user", "content": "[фото]", "_image": {"data": b"a"}},
+            {"role": "assistant", "content": "", "tool_calls": [call("t1")],
+             "_provider": "anthropic"},
+            {"role": "tool", "tool_call_id": "t1", "name": "run_shell", "content": "{}"},
+        ]
+        prepare_history(history)
+        self.assertEqual(history[0]["_image"], {"data": b"a"})

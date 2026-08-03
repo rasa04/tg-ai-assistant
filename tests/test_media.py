@@ -1,7 +1,9 @@
 import asyncio
 import unittest
 
-from assistant.handlers.media import MAX_MEDIA_BYTES, media_to_text
+from assistant.handlers.media import (
+    MAX_IMAGE_BYTES, MAX_MEDIA_BYTES, media_to_message,
+)
 
 
 class FakeFile:
@@ -45,10 +47,16 @@ class FakeGoogle:
 
 
 def run(message, providers):
-    return asyncio.run(media_to_text(message, providers))
+    """The turn's text, or None - what the caller used to get directly."""
+    turn = asyncio.run(media_to_message(message, providers))
+    return turn if turn is None else turn["content"]
 
 
-class TestMediaToText(unittest.TestCase):
+def run_turn(message, providers):
+    return asyncio.run(media_to_message(message, providers))
+
+
+class TestMediaToMessage(unittest.TestCase):
     def test_plain_text_message_is_not_touched(self):
         message = FakeMessage()
         self.assertIsNone(run(message, {'google': FakeGoogle()}))
@@ -86,6 +94,24 @@ class TestMediaToText(unittest.TestCase):
         message = FakeMessage(voice=FakeSource())
         self.assertIsNone(run(message, {'google': FakeGoogle(fail=True)}))
         self.assertIn("Не удалось", message.replies[0])
+
+    def test_a_photo_carries_its_pixels_alongside_the_description(self):
+        message = FakeMessage(photo=[FakeSource(b'jpeg-bytes')], caption="что тут?")
+        turn = run_turn(message, {'google': FakeGoogle("скриншот")})
+        self.assertEqual(turn["_image"],
+                         {"data": b'jpeg-bytes', "mime": "image/jpeg", "caption": "что тут?"})
+        # The description stays in content: a provider that cannot see still answers.
+        self.assertIn("скриншот", turn["content"])
+
+    def test_voice_carries_no_pixels(self):
+        message = FakeMessage(voice=FakeSource(b'ogg', mime_type='audio/ogg'))
+        self.assertNotIn("_image", run_turn(message, {'google': FakeGoogle()}))
+
+    def test_an_oversized_photo_degrades_to_its_description(self):
+        big = FakeSource(b'x' * (MAX_IMAGE_BYTES + 1))
+        turn = run_turn(FakeMessage(photo=[big]), {'google': FakeGoogle("график")})
+        self.assertNotIn("_image", turn)
+        self.assertIn("график", turn["content"])
 
 
 if __name__ == '__main__':

@@ -12,7 +12,7 @@ from ..config import settings
 from ..formatting import TypingAction
 from ..prompts import system_prompt
 from .confirm import handle_text_confirmation
-from .media import media_to_text
+from .media import media_to_message
 from .turn import take_turn
 
 logger = logging.getLogger(__name__)
@@ -92,8 +92,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     async with TypingAction(context.bot, chat_id):
         # Downloading and reading an attachment costs a request, so it happens
         # only once the message has earned one.
-        text = await media_to_text(message, context.bot_data['providers']) or text
-        if not text:
+        turn = await media_to_message(message, context.bot_data['providers'])
+        if turn is None and text:
+            turn = {"role": "user", "content": text}
+        if turn is None:
             return
 
         history = state.get_history(context, user_id)
@@ -104,7 +106,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                     can_use_tools=user_id in settings.authorized_users
                 ),
             })
-        history.append({"role": "user", "content": text})
+        history.append(turn)
 
         try:
             await take_turn(message, context, history, user_id)

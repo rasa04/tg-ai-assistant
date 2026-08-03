@@ -100,4 +100,23 @@ def prepare_history(history: List[dict]) -> None:
         size -= message_size(body.pop(0))
 
     body = drop_incomplete_tool_blocks(body)
+    drop_stale_images(body)
     history[:] = ([system] if system else []) + body
+
+
+def drop_stale_images(messages: List[dict]) -> None:
+    """Keeps the pixels of the newest photo only.
+
+    Every image is bytes in `state.pkl` and a re-billed attachment on every
+    request, so an album would cost its full weight each turn.
+    """
+    # ponytail: older photos fall back to their text description, which is
+    # what the model saw before pixels were passed at all. Keep the last N
+    # instead if going back to an earlier photo turns out to matter.
+    newest = True
+    for message in reversed(messages):
+        if "_image" not in message:
+            continue
+        if not newest:
+            message.pop("_image")
+        newest = False

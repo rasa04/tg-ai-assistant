@@ -166,6 +166,18 @@ class GoogleAIProvider(AIProvider):
                 continue
 
             replaying_function_call = False
+            image = message.get("_image")
+            if image:
+                # The caption rather than the stored content, which holds a
+                # description of this same image - the pixels are the better
+                # source, and sending both just competes with them.
+                parts = [types.Part.from_bytes(
+                    data=image["data"], mime_type=image["mime"])]
+                if image.get("caption"):
+                    parts.append(types.Part(text=image["caption"]))
+                contents.append(types.Content(role="user", parts=parts))
+                continue
+
             text = message.get("content") or ""
             if text.strip():
                 contents.append(types.Content(

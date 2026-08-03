@@ -41,16 +41,18 @@ async def deliver(message, context, user_id: int, result: TurnResult) -> None:
 
 async def take_turn(message, context, history: list, user_id: int) -> None:
     provider_name, model = state.current_choice(context)
-    result = await run_turn(
-        history, context.bot_data['providers'], provider_name, model, user_id
-    )
-    await deliver(message, context, user_id, result)
+    async with state.turn_lock(context, message.chat_id, user_id):
+        result = await run_turn(
+            history, context.bot_data['providers'], provider_name, model, user_id
+        )
+        await deliver(message, context, user_id, result)
 
 
 async def resume(message, context, user_id: int, calls: list, approved: bool) -> None:
     provider_name, model = state.current_choice(context)
-    result = await resume_turn(
-        state.get_history(context, user_id), calls, approved,
-        context.bot_data['providers'], provider_name, model, user_id,
-    )
-    await deliver(message, context, user_id, result)
+    async with state.turn_lock(context, message.chat_id, user_id):
+        result = await resume_turn(
+            state.get_history(context, user_id), calls, approved,
+            context.bot_data['providers'], provider_name, model, user_id,
+        )
+        await deliver(message, context, user_id, result)

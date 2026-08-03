@@ -22,6 +22,7 @@ Two ways to authenticate, and the difference matters:
   tells those two 429s apart so the chat gets the real reason.
 """
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -31,13 +32,14 @@ from typing import Any, Dict, List, Optional
 import anthropic
 
 from ..config import settings
-from ..history import public_messages
 from .base import AIProvider, ChatResult, friendly_error
 
 logger = logging.getLogger(__name__)
 
-# Required by the API on every request. 16k keeps a non-streaming call inside
-# the SDK's HTTP timeout; the bot never sends anything close to it to Telegram.
+# Required by the API on every request, and a ceiling on thinking *plus* the
+# answer - on models that think by default the two share it. 16k keeps a
+# non-streaming call inside the SDK's HTTP timeout, and the bot never sends
+# anything close to it to Telegram.
 MAX_TOKENS = 16_000
 
 OAUTH_BETA = "oauth-2025-04-20"
@@ -141,6 +143,24 @@ class AnthropicProvider(AIProvider):
                     out.append({"role": "assistant", "content": text})
                 continue
 
+            image = message.get("_image")
+            if image:
+                blocks: List[dict] = [{
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": image["mime"],
+                        "data": base64.standard_b64encode(image["data"]).decode(),
+                    },
+                }]
+                # The caption, not the stored content: that one holds another
+                # model's description of this same image, and sending both
+                # invites Claude to answer about the description instead.
+                if image.get("caption"):
+                    blocks.append({"type": "text", "text": image["caption"]})
+                out.append({"role": "user", "content": blocks})
+                continue
+
             text = message.get("content") or ""
             if text.strip():
                 out.append({"role": "user", "content": text})
@@ -172,15 +192,23 @@ class AnthropicProvider(AIProvider):
             params: Dict[str, Any] = {
                 "model": model,
                 "max_tokens": MAX_TOKENS,
-                "messages": self.to_messages(public_messages(messages)),
+                # Not public_messages(): it strips `_raw`/`_provider`, which is
+                # exactly what to_messages needs to replay a turn verbatim. It
+                # builds every message from scratch, so nothing internal leaks.
+                "messages": self.to_messages(messages),
             }
             if system:
                 params["system"] = system
             if tools:
                 params["tools"] = self.convert_tools(tools)
-            # ponytail: no effort/thinking knobs - the defaults work on every
-            # model, while `effort` errors on the older ones. Add per-model
-            # tuning if latency becomes a problem.
+            # Opt-in, because `effort` is a 400 on the older models the same
+            # menu offers (haiku-4-5, sonnet-4-5) - an unset knob keeps every
+            # model working, a set one cuts the bill on those that take it.
+            if settings.claude_effort:
+                params["output_config"] = {"effort": settings.claude_effort}
+            # ponytail: thinking is left alone. On opus-5 it is on by default,
+            # and turning it off there is how a tool call comes back as plain
+            # text that never runs - a worse failure than the tokens it saves.
 
             response = await asyncio.wait_for(
                 self.client.messages.create(**params),

@@ -1,5 +1,6 @@
 """The Anthropic provider: history translation both ways, auth, rate limits."""
 import asyncio
+import base64
 import json
 import os
 import time
@@ -9,6 +10,7 @@ from unittest import mock
 
 import anthropic
 
+from assistant.config import settings
 from assistant.providers.claude import MAX_TOKENS, OAUTH_BETA, AnthropicProvider
 from assistant.tools import tool_schemas
 from fakes import run
@@ -139,6 +141,19 @@ class TestChatCompletion(unittest.TestCase):
         content = [block("thinking", thinking=""), block("text", text="ок")]
         provider = with_stub(answer(content))
         self.assertIs(run(provider.chat_completion([], "claude-opus-5")).raw, content)
+
+    def test_the_raw_turn_is_actually_sent_back(self):
+        # Through chat_completion, not to_messages: stripping internal keys on
+        # the way in used to degrade own turns to plain text, and a test that
+        # called to_messages directly never saw it.
+        raw = [block("thinking", thinking="..."), block("text", text="ок")]
+        provider = with_stub(answer([block("text", text="и ещё")]))
+        run(provider.chat_completion(
+            [{"role": "user", "content": "привет"},
+             {"role": "assistant", "content": "ок", "_provider": "anthropic", "_raw": raw}],
+            "claude-opus-5",
+        ))
+        self.assertEqual(provider.client.messages.seen["messages"][1]["content"], raw)
 
     def test_system_prompt_and_max_tokens_are_sent(self):
         provider = with_stub(answer([block("text", text="ок")]))
@@ -304,3 +319,50 @@ async def _noop(closed):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestImageInput(unittest.TestCase):
+    def test_pixels_are_sent_as_a_base64_image_block(self):
+        provider = with_stub(answer([block("text", text="ок")]))
+        run(provider.chat_completion([{
+            "role": "user", "content": "[фото] чужое описание",
+            "_image": {"data": b"jpeg", "mime": "image/jpeg", "caption": "что тут?"},
+        }], "claude-opus-5"))
+        content = provider.client.messages.seen["messages"][0]["content"]
+        self.assertEqual(content[0]["source"],
+                         {"type": "base64", "media_type": "image/jpeg",
+                          "data": base64.standard_b64encode(b"jpeg").decode()})
+        # The caption travels, the other model's description does not - it would
+        # compete with the pixels for the answer.
+        self.assertEqual(content[1], {"type": "text", "text": "что тут?"})
+        self.assertEqual(len(content), 2)
+
+    def test_a_photo_without_a_caption_is_just_the_image(self):
+        provider = with_stub(answer([block("text", text="ок")]))
+        run(provider.chat_completion([{
+            "role": "user", "content": "[фото] описание",
+            "_image": {"data": b"jpeg", "mime": "image/jpeg", "caption": ""},
+        }], "claude-opus-5"))
+        content = provider.client.messages.seen["messages"][0]["content"]
+        self.assertEqual([b["type"] for b in content], ["image"])
+
+
+class TestEffort(unittest.TestCase):
+    def with_effort(self, value: str):
+        saved = settings.claude_effort
+        object.__setattr__(settings, 'claude_effort', value)
+        self.addCleanup(object.__setattr__, settings, 'claude_effort', saved)
+
+    def test_unset_sends_no_output_config(self):
+        # The same menu offers models that answer 400 to `effort`; an unset
+        # knob has to leave every one of them working.
+        self.with_effort('')
+        provider = with_stub(answer([block("text", text="ок")]))
+        run(provider.chat_completion([], "claude-haiku-4-5"))
+        self.assertNotIn("output_config", provider.client.messages.seen)
+
+    def test_a_set_effort_is_sent(self):
+        self.with_effort('low')
+        provider = with_stub(answer([block("text", text="ок")]))
+        run(provider.chat_completion([], "claude-opus-5"))
+        self.assertEqual(provider.client.messages.seen["output_config"], {"effort": "low"})
