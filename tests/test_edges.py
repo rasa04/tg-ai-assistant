@@ -12,7 +12,7 @@ from telegram.error import BadRequest
 from assistant import formatting, logging_setup, state
 from assistant.access import chat_is_allowed
 from assistant.agent import execute_calls
-from assistant.config import _env_float, _env_int, parse_user_ids
+from assistant.config import _env, parse_user_ids
 from assistant.handlers import errors, messages
 from assistant.providers.base import ChatResult
 from assistant.tools import ToolContext, execute_tool
@@ -394,12 +394,12 @@ class TestConfigParsing(unittest.TestCase):
     def test_a_non_numeric_setting_falls_back(self):
         os.environ['EDGE_TEST_INT'] = 'много'
         self.addCleanup(os.environ.pop, 'EDGE_TEST_INT', None)
-        self.assertEqual(_env_int('EDGE_TEST_INT', 7), 7)
+        self.assertEqual(_env('EDGE_TEST_INT', 7), 7)
 
     def test_a_non_numeric_float_setting_falls_back(self):
         os.environ['EDGE_TEST_FLOAT'] = 'быстро'
         self.addCleanup(os.environ.pop, 'EDGE_TEST_FLOAT', None)
-        self.assertEqual(_env_float('EDGE_TEST_FLOAT', 1.5), 1.5)
+        self.assertEqual(_env('EDGE_TEST_FLOAT', 1.5, float), 1.5)
 
     def test_user_ids_survive_junk(self):
         self.assertEqual(parse_user_ids('1, x, 2'), frozenset({1, 2}))

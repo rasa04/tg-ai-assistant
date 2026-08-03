@@ -91,10 +91,6 @@ def remember_choice(
         context.user_data['model_options'] = options
 
 
-def model_options(context) -> List[str]:
-    return context.user_data.get('model_options') or []
-
-
 def turn_lock(context, chat_id: int, user_id: int) -> asyncio.Lock:
     """Serialises one dialogue's turns.
 

@@ -9,6 +9,7 @@ Two things make this more than a thin adapter:
   so Gemini's own turns are stored raw and replayed verbatim.
 """
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -87,7 +88,7 @@ class GoogleAIProvider(AIProvider):
         declarations = []
         for entry in tools:
             function = entry["function"]
-            parameters = json.loads(json.dumps(function.get("parameters") or {}))
+            parameters = copy.deepcopy(function.get("parameters") or {})
 
             def strip_defaults(node):
                 if isinstance(node, dict):

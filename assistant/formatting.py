@@ -150,9 +150,6 @@ def split_html(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
     current: list[str] = []
     size = 0
 
-    def opened_prefix() -> str:
-        return ''.join(stack)
-
     def closing_suffix() -> str:
         return ''.join(f'</{_TAG_NAME_RE.match(t).group(2)}>' for t in reversed(stack))
 
@@ -161,7 +158,7 @@ def split_html(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
         if not current:
             return
         chunks.append(''.join(current) + closing_suffix())
-        current = [opened_prefix()]
+        current = [''.join(stack)]
         size = len(current[0])
 
     for token in _TAG_TOKEN_RE.split(text):
@@ -187,7 +184,7 @@ def split_html(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
             if not piece:
                 continue
             budget = limit - len(closing_suffix())
-            while len(piece) > budget - len(opened_prefix()):
+            while len(piece) > budget - len(''.join(stack)):
                 room = budget - size
                 if room > 0:
                     current.append(piece[:room])

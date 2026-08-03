@@ -9,6 +9,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 from dotenv import load_dotenv
 
@@ -33,19 +34,11 @@ def parse_user_ids(raw: str) -> frozenset[int]:
     return frozenset(ids)
 
 
-def _env_int(name: str, default: int) -> int:
+def _env(name: str, default: Any, cast: Callable = int) -> Any:
     try:
-        return int(os.getenv(name, default))
+        return cast(os.getenv(name, default))
     except (TypeError, ValueError):
-        logger.warning('%s is not an integer, using %s', name, default)
-        return default
-
-
-def _env_float(name: str, default: float) -> float:
-    try:
-        return float(os.getenv(name, default))
-    except (TypeError, ValueError):
-        logger.warning('%s is not a number, using %s', name, default)
+        logger.warning('%s is not a %s, using %s', name, cast.__name__, default)
         return default
 
 
@@ -86,20 +79,13 @@ class Settings:
         return cls(
             telegram_token=os.getenv('TELEGRAM_BOT_TOKEN'),
             authorized_users=parse_user_ids(os.getenv('AUTHORIZED_USERS', '')),
-            max_history_messages=_env_int('MAX_HISTORY_MESSAGES', 24),
-            max_history_chars=_env_int('MAX_HISTORY_CHARS', 60_000),
-            history_ttl=_env_int('HISTORY_TTL', 86_400),
-            max_tool_rounds=_env_int('MAX_TOOL_ROUNDS', 5),
-            max_message_age=_env_int('MAX_MESSAGE_AGE', 300),
-            rate_limit_window=_env_int('RATE_LIMIT_WINDOW', 60),
-            max_requests_per_window=_env_int('MAX_REQUESTS_PER_WINDOW', 20),
-            chat_cache_ttl=_env_int('CHAT_CACHE_TTL', 300),
-            confirmation_ttl=_env_int('CONFIRMATION_TTL', 300),
-            provider_timeout=_env_float('PROVIDER_TIMEOUT', 90.0),
-            model_list_ttl=_env_int('MODEL_LIST_TTL', 600),
+            # Only the knobs .env.dist documents are read from the environment.
+            # The rest are dataclass defaults: an override nobody can discover
+            # without reading this file is not a setting, it is a constant.
+            max_history_messages=_env('MAX_HISTORY_MESSAGES', 24),
+            max_requests_per_window=_env('MAX_REQUESTS_PER_WINDOW', 20),
+            provider_timeout=_env('PROVIDER_TIMEOUT', 90.0, float),
             claude_effort=os.getenv('ANTHROPIC_EFFORT', '').strip(),
-            shell_timeout_default=_env_int('SHELL_TIMEOUT_DEFAULT', 30),
-            shell_timeout_max=_env_int('SHELL_TIMEOUT_MAX', 120),
         )
 
     def validate(self) -> None:

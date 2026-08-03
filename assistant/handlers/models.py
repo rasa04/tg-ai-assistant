@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 CALLBACK_PATTERN = r'^(set_provider:|set_model:|back_to_providers)'
 
 
+def header(provider: str, model: str) -> str:
+    return f"🤖 Провайдер: {provider}\n📦 Модель: {model}\n\n"
+
+
 def provider_keyboard(providers: Dict[str, AIProvider], current: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(
@@ -45,9 +49,7 @@ async def show_model_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
     provider_name, model = state.current_choice(context)
     await update.message.reply_text(
-        f"🤖 Провайдер: {provider_name}\n"
-        f"📦 Модель: {model}\n\n"
-        "Выберите провайдера:",
+        header(provider_name, model) + "Выберите провайдера:",
         reply_markup=provider_keyboard(context.bot_data['providers'], provider_name),
     )
 
@@ -70,14 +72,13 @@ async def model_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         models = await provider.list_models()
         state.remember_choice(context, name, provider.default_model, models)
         await query.edit_message_text(
-            f"🤖 Провайдер: {name}\n📦 Модель: {provider.default_model}\n\n"
-            "Выберите модель:",
+            header(name, provider.default_model) + "Выберите модель:",
             reply_markup=model_keyboard(models, provider.default_model),
         )
         await query.answer(f"Провайдер: {name}")
 
     elif data.startswith("set_model:"):
-        models = state.model_options(context)
+        models = context.user_data.get('model_options') or []
         try:
             model = models[int(data.split(":", 1)[1])]
         except (ValueError, IndexError):
@@ -85,8 +86,7 @@ async def model_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             return
         state.remember_choice(context, model=model)
         await query.edit_message_text(
-            f"🤖 Провайдер: {state.current_choice(context)[0]}\n"
-            f"📦 Модель: {model}\n\nВыберите модель:",
+            header(state.current_choice(context)[0], model) + "Выберите модель:",
             reply_markup=model_keyboard(models, model),
         )
         await query.answer(f"Модель: {model}")
@@ -94,8 +94,7 @@ async def model_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif data == "back_to_providers":
         provider_name, model = state.current_choice(context)
         await query.edit_message_text(
-            f"🤖 Провайдер: {provider_name}\n📦 Модель: {model}\n\n"
-            "Выберите провайдера:",
+            header(provider_name, model) + "Выберите провайдера:",
             reply_markup=provider_keyboard(providers, provider_name),
         )
         await query.answer()

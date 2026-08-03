@@ -83,13 +83,6 @@ def pending_command(calls: List[dict]) -> str:
     return args.get("command") or f'{calls[0]["function"]["name"]}({args})'
 
 
-def pending_result(calls: List[dict], command: str, tokens: int,
-                   provider: str, model: str) -> TurnResult:
-    return TurnResult(
-        confirm=command, pending=calls, tokens=tokens, provider=provider, model=model
-    )
-
-
 async def run_turn(
     history: List[dict], providers: Dict[str, AIProvider],
     provider_name: str, model: str, user_id: int,
@@ -116,8 +109,9 @@ async def run_turn(
             ))
             remaining = await execute_calls(result.tool_calls, history, ctx)
             if remaining is not None:
-                return pending_result(
-                    remaining, pending_command(remaining), tokens, provider_name, model
+                return TurnResult(
+                    confirm=pending_command(remaining), pending=remaining,
+                    tokens=tokens, provider=provider_name, model=model,
                 )
             continue
 
@@ -151,8 +145,9 @@ async def resume_turn(
     if rest:
         remaining = await execute_calls(rest, history, ToolContext(user_id=user_id))
         if remaining is not None:
-            return pending_result(
-                remaining, pending_command(remaining), 0, provider_name, model
+            return TurnResult(
+                confirm=pending_command(remaining), pending=remaining,
+                provider=provider_name, model=model,
             )
 
     return await run_turn(history, providers, provider_name, model, user_id)
