@@ -168,10 +168,6 @@ class TestGeminiContentConversion(unittest.TestCase):
         self.assertIsNotNone(contents[2].parts[0].function_response)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class TestGeminiImageInput(unittest.TestCase):
     def test_pixels_replace_the_stored_description(self):
         contents = GoogleAIProvider.to_contents([{

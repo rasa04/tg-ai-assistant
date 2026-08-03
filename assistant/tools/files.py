@@ -24,8 +24,8 @@ MAX_LISTED_ITEMS = 100
             "offset": {
                 "type": "integer",
                 "description": (
-                    "Start position in characters; negative counts from the end "
-                    "(-2000 reads the last 2000 characters)"
+                    "Start position in bytes; negative counts from the end "
+                    "(-2000 reads the last 2000 bytes)"
                 ),
             },
         },
@@ -42,14 +42,23 @@ async def read_file(args: dict, ctx: ToolContext) -> dict:
     except (TypeError, ValueError):
         offset = 0
 
+    # Seek rather than read-then-slice: the allowed roots hold multi-GB dumps
+    # and disk images, the model picks the path, and reading one whole into a
+    # str to return 10 kB of it is how the process gets OOM-killed - taking
+    # every other dialogue down with it.
     def _read() -> dict:
-        data = Path(path).expanduser().read_text(encoding='utf-8', errors='replace')
-        start = offset if offset >= 0 else max(0, len(data) + offset)
-        chunk = data[start:start + MAX_READ_BYTES]
+        target = Path(path).expanduser()
+        size = target.stat().st_size
+        start = offset if offset >= 0 else max(0, size + offset)
+        with target.open('rb') as handle:
+            handle.seek(start)
+            chunk = handle.read(MAX_READ_BYTES)
         return {
-            "content": chunk,
+            # A negative offset can land mid-codepoint; one U+FFFD at the front
+            # beats holding the file in memory to count characters.
+            "content": chunk.decode('utf-8', 'replace'),
             "offset": start,
-            "truncated": start + len(chunk) < len(data),
+            "truncated": start + len(chunk) < size,
         }
 
     return await asyncio.to_thread(_read)

@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -13,12 +14,14 @@ from assistant import formatting, logging_setup, state
 from assistant.access import chat_is_allowed
 from assistant.agent import execute_calls
 from assistant.config import _env, parse_user_ids
-from assistant.handlers import errors, messages
+from assistant.handlers import commands, errors, messages
 from assistant.providers.base import ChatResult
 from assistant.tools import ToolContext, execute_tool
 from assistant.tools.guards import is_path_allowed, is_write_allowed, resolve
 from assistant.tools.system import collect_system_info
 from fakes import FakeBot, FakeContext, FakeMessage, FakeProvider, FakeUpdate, authorized, run
+
+NOW = lambda: datetime.now(timezone.utc)  # noqa: E731
 
 SCRATCH = Path('/tmp/assistant_edge_tests')
 
@@ -383,11 +386,15 @@ class TestAccessEdges(unittest.TestCase):
             self.assertFalse(run(chat_is_allowed(-300, bot, sender_id=99)))
 
     def test_the_verdict_is_cached(self):
+        # The second bot raises on every membership query, so True can only
+        # come from the cache. assertTrue(True) here proved nothing, and the
+        # cache could be deleted outright with the suite still green.
         bot = FakeBot(member_status='member')
         with authorized(5):
             run(chat_is_allowed(-400, bot, sender_id=99))
-            run(chat_is_allowed(-400, FakeBot(member_status='raise'), sender_id=99))
-        self.assertTrue(True)  # second call never asked the API
+            self.assertTrue(
+                run(chat_is_allowed(-400, FakeBot(member_status='raise'), sender_id=99))
+            )
 
 
 class TestConfigParsing(unittest.TestCase):
@@ -406,7 +413,13 @@ class TestConfigParsing(unittest.TestCase):
 
 
 class TestCancelledTurn(unittest.TestCase):
-    def test_cancelling_mid_turn_leaves_no_task_behind(self):
+    def test_cancel_reaches_the_turn_the_message_handler_parked(self):
+        """/cancel end to end, not commands.cancel against a hand-parked task.
+
+        The wiring is the whole feature - the turn parks itself inside the lock
+        and /cancel has to find it there - and asserting only that no task is
+        left behind passed just as well when nothing was ever parked.
+        """
         class Slow(FakeProvider):
             async def chat_completion(self, messages, model, tools=None):
                 await asyncio.sleep(10)
@@ -414,22 +427,24 @@ class TestCancelledTurn(unittest.TestCase):
 
         async def scenario():
             context = FakeContext(providers={'slow': Slow()})
-            message = FakeMessage('вопрос', date=__import__('datetime').datetime.now(
-                __import__('datetime').timezone.utc))
+            message = FakeMessage('вопрос', date=NOW())
             turn = asyncio.create_task(
                 messages.handle_message(FakeUpdate(message), context)
             )
-            await asyncio.sleep(0.05)
-            turn.cancel()
+            await asyncio.sleep(0.05)  # let it reach the provider call
+            stop = FakeMessage('/cancel', date=NOW())
+            await commands.cancel(FakeUpdate(stop), context)
             try:
                 await turn
             except asyncio.CancelledError:
                 pass
-            return context
+            return context, message, stop
 
         with authorized(1):
-            context = run(scenario())
-        self.assertIsNone(state.take_task(context, 1))
+            context, message, stop = run(scenario())
+        self.assertEqual(stop.replies, ['Прервано.'])
+        self.assertEqual(message.replies, [])  # the slow answer never landed
+        self.assertIsNone(state.take_task(context, 1, 1))
 
 
 if __name__ == '__main__':

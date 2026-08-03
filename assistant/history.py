@@ -41,9 +41,12 @@ def tool_result_message(call: dict, result: dict) -> dict:
     }
 
 
-def drop_incomplete_tool_blocks(messages: List[dict]) -> List[dict]:
-    """Removes assistant tool_calls whose results are missing, plus orphaned
-    tool messages. Both are rejected by the provider APIs."""
+UNFINISHED_RESULT = {"error": "не выполнено — подтверждение осталось без ответа"}
+
+
+def repair_tool_blocks(messages: List[dict]) -> List[dict]:
+    """Makes every tool block whole: answers the calls left hanging, drops the
+    results whose call is gone. The provider APIs reject either on its own."""
     out: List[dict] = []
     index = 0
     while index < len(messages):
@@ -55,9 +58,16 @@ def drop_incomplete_tool_blocks(messages: List[dict]) -> List[dict]:
             while end < len(messages) and messages[end].get("role") == "tool":
                 answered.add(messages[end].get("tool_call_id"))
                 end += 1
-            if {call["id"] for call in message["tool_calls"]} <= answered:
-                out.append(message)
-                out.extend(messages[index + 1:end])
+            out.append(message)
+            out.extend(messages[index + 1:end])
+            # A turn suspended for a confirmation nobody answered leaves calls
+            # without results - but the calls *before* it already ran. Dropping
+            # the block erased those too, so the model saw no trace of what it
+            # had done and reissued it. Saying "not run" keeps both the record
+            # honest and the block valid.
+            for call in message["tool_calls"]:
+                if call["id"] not in answered:
+                    out.append(tool_result_message(call, UNFINISHED_RESULT))
             index = end
         elif message.get("role") == "tool":
             index += 1
@@ -99,7 +109,17 @@ def prepare_history(history: List[dict]) -> None:
     while len(body) > 1 and size > settings.max_history_chars:
         size -= message_size(body.pop(0))
 
-    body = drop_incomplete_tool_blocks(body)
+    # Both trims above pop whole messages without looking at roles, so they can
+    # stop on an assistant turn - and Anthropic rejects a list that does not
+    # open with a user one. Only cut when a user turn actually survives:
+    # emptying the body trades a 400 for a worse 400.
+    first_user = next(
+        (i for i, m in enumerate(body) if m.get("role") == "user"), None
+    )
+    if first_user:
+        body = body[first_user:]
+
+    body = repair_tool_blocks(body)
     drop_stale_images(body)
     history[:] = ([system] if system else []) + body
 

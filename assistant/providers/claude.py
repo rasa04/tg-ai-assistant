@@ -112,6 +112,7 @@ class AnthropicProvider(AIProvider):
         needs no padding.
         """
         out: List[dict] = []
+        replaying_tool_use = False
 
         for message in messages:
             role = message.get("role")
@@ -120,19 +121,33 @@ class AnthropicProvider(AIProvider):
                 continue
 
             if role == "tool":
-                out.append({"role": "user", "content": [{
-                    "type": "tool_result",
-                    "tool_use_id": message.get("tool_call_id"),
-                    "content": message.get("content") or "",
-                }]})
+                content = message.get("content") or ""
+                if replaying_tool_use:
+                    out.append({"role": "user", "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": message.get("tool_call_id"),
+                        "content": content,
+                    }]})
+                else:
+                    # The call these answer came from another provider and
+                    # degraded to text above, so there is no tool_use block to
+                    # attach to - and a lone tool_result is a 400 that repeats
+                    # every turn until /reset.
+                    name = message.get("name") or "tool"
+                    out.append({
+                        "role": "user",
+                        "content": f"Результат инструмента {name}: {content}",
+                    })
                 continue
 
             if role == "assistant":
                 raw = message.get("_raw") if message.get("_provider") == "anthropic" else None
                 if raw is not None:
                     out.append({"role": "assistant", "content": raw})
+                    replaying_tool_use = bool(message.get("tool_calls"))
                     continue
 
+                replaying_tool_use = False
                 text = message.get("content") or ""
                 if message.get("tool_calls"):
                     names = ", ".join(
@@ -143,6 +158,7 @@ class AnthropicProvider(AIProvider):
                     out.append({"role": "assistant", "content": text})
                 continue
 
+            replaying_tool_use = False
             image = message.get("_image")
             if image:
                 blocks: List[dict] = [{
@@ -168,11 +184,17 @@ class AnthropicProvider(AIProvider):
         return out
 
     def note_rate_limit(self, exc: Exception) -> None:
-        """Remembers when the window reopens, from the 429's retry-after."""
+        """Remembers when the window reopens, from the 429's retry-after.
+
+        No header means no window to sit out, so this has to stay 0.0 - that
+        absence is the entire tell for a subscription token being refused, and
+        `time.time() + 0` is a large truthy float that hid it.
+        """
         response = getattr(exc, 'response', None)
         headers = getattr(response, 'headers', None) or {}
+        retry_after = headers.get('retry-after')
         try:
-            self.limit_resets_at = time.time() + int(headers.get('retry-after', 0))
+            self.limit_resets_at = time.time() + int(retry_after) if retry_after else 0.0
         except (TypeError, ValueError):
             self.limit_resets_at = 0.0
 

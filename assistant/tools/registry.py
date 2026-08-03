@@ -24,7 +24,7 @@ the user to approve before the tool runs again with `ctx.confirmed = True`.
 """
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Awaitable, Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +33,12 @@ EMPTY_SCHEMA = {"type": "object", "properties": {}}
 
 @dataclass
 class ToolContext:
-    """Who asked for the tool run, and whether they already approved it."""
+    """Who asked for the tool run, and whether they already approved it.
+
+    Deliberately no bot handle: this package imports nothing from telegram,
+    and a slot for one is how the first tool acquires a transport dependency.
+    """
     user_id: Optional[int] = None
-    chat_id: Optional[int] = None
-    bot: Any = None
     confirmed: bool = False
 
 

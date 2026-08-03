@@ -25,22 +25,35 @@ async def confirm_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     query = update.callback_query
     user_id = query.from_user.id
 
+    # Everything that inspects the parked calls runs before the first await.
+    # The keyboard is only cleared a round trip later, so users double-tap it
+    # and both taps arrive as concurrent updates; a check that survives an
+    # await let the loser reach a pending the winner had already consumed.
     pending = state.peek_pending(context, user_id)
     if not pending:
-        await query.answer("Нечего подтверждать", show_alert=True)
-        return
-    if is_expired(pending):
+        refusal = "Нечего подтверждать"
+    elif query.data.rsplit(":", 1)[-1] != pending.get('token'):
+        # .get, not [], for the confirmations already in state.pkl from before
+        # tokens existed: those have none, match nothing, and get refused.
+        refusal = "Эта кнопка от другого запроса, он уже неактуален"
+    elif is_expired(pending):
         state.take_pending(context, user_id)
-        await query.answer("Запрос устарел", show_alert=True)
+        refusal = "Запрос устарел"
+    else:
+        refusal = ""
+
+    if refusal:
+        await query.answer(refusal, show_alert=True)
         return
 
-    approved = query.data.endswith(":yes")
+    calls = state.take_pending(context, user_id)['calls']
+    approved = query.data.split(":")[1] == "yes"
+
     await query.answer("Выполняю…" if approved else "Отменено")
     await query.edit_message_reply_markup(reply_markup=None)
     if not approved:
         await query.message.reply_text("Выполнение отменено.")
 
-    calls = state.take_pending(context, user_id)['calls']
     await resume(query.message, context, user_id, calls, approved)
 
 
@@ -61,10 +74,13 @@ async def handle_text_confirmation(
     if word not in CONFIRM_WORDS and word not in DENY_WORDS:
         return False
 
+    # Consumed before the reply below: that await is enough for a button tap
+    # racing this message to claim the same calls a second time.
+    calls = state.take_pending(context, user_id)['calls']
+
     approved = word in CONFIRM_WORDS
     if not approved:
         await update.message.reply_text("Выполнение отменено.")
 
-    calls = state.take_pending(context, user_id)['calls']
     await resume(update.message, context, user_id, calls, approved)
     return True

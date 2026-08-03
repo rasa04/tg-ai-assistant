@@ -3,9 +3,9 @@ import unittest
 from assistant.config import settings
 from assistant.history import (
     assistant_message,
-    drop_incomplete_tool_blocks,
     prepare_history,
     public_messages,
+    repair_tool_blocks,
     tool_result_message,
 )
 
@@ -61,28 +61,63 @@ class TestPrepareHistory(unittest.TestCase):
         prepare_history(history)
         self.assertEqual(history, [])
 
+    def test_trimming_never_leaves_the_body_starting_on_an_assistant_turn(self):
+        # Anthropic answers 400 to a message list that does not open with a
+        # user turn, and the trims above pop messages without reading roles.
+        fat = "x" * 10_000
+        history = [{"role": "system", "content": "sys"}]
+        for i in range(8):
+            history += [
+                {"role": "user", "content": f"u{i}"},
+                {"role": "assistant", "content": "",
+                 "tool_calls": [call(f"c{i}", "read_file")]},
+                {"role": "tool", "tool_call_id": f"c{i}", "name": "read_file",
+                 "content": fat},
+                {"role": "assistant", "content": f"файл {i}"},
+            ]
+        history.append({"role": "user", "content": "последний вопрос"})
+        prepare_history(history)
+        body = history[1:]
+        self.assertEqual(history[0]["role"], "system")
+        self.assertEqual(body[0]["role"], "user")
 
-class TestDropIncompleteToolBlocks(unittest.TestCase):
+    def test_a_body_with_no_user_turn_is_left_alone(self):
+        # Cutting to the first user turn would empty it, and "no messages" is
+        # a worse 400 than "starts on the wrong role".
+        history = [
+            {"role": "system", "content": "sys"},
+            {"role": "assistant", "content": "продолжаю"},
+        ]
+        prepare_history(history)
+        self.assertEqual([m["role"] for m in history], ["system", "assistant"])
+
+
+class TestRepairToolBlocks(unittest.TestCase):
     def test_orphan_tool_message_is_dropped(self):
-        cleaned = drop_incomplete_tool_blocks([
+        cleaned = repair_tool_blocks([
             {"role": "tool", "tool_call_id": "a", "name": "x", "content": "{}"},
             {"role": "user", "content": "hi"},
         ])
         self.assertEqual([m["role"] for m in cleaned], ["user"])
 
-    def test_incomplete_block_is_dropped(self):
-        cleaned = drop_incomplete_tool_blocks([
+    def test_an_unanswered_call_is_closed_not_erased(self):
+        # `a` ran before `b` asked for a confirmation nobody gave. Dropping the
+        # block would hide that `a` executed, and the model would reissue it.
+        cleaned = repair_tool_blocks([
             {"role": "assistant", "content": "", "tool_calls": [call("a"), call("b")]},
-            {"role": "tool", "tool_call_id": "a", "name": "run_shell", "content": "{}"},
+            {"role": "tool", "tool_call_id": "a", "name": "run_shell", "content": '{"ok":1}'},
         ])
-        self.assertEqual(cleaned, [])
+        self.assertEqual([m["role"] for m in cleaned], ["assistant", "tool", "tool"])
+        self.assertEqual(cleaned[1]["content"], '{"ok":1}')
+        self.assertEqual(cleaned[2]["tool_call_id"], "b")
+        self.assertIn("не выполнено", cleaned[2]["content"])
 
     def test_complete_block_survives(self):
         block = [
             {"role": "assistant", "content": "", "tool_calls": [call("a")]},
             {"role": "tool", "tool_call_id": "a", "name": "run_shell", "content": "{}"},
         ]
-        self.assertEqual(drop_incomplete_tool_blocks(list(block)), block)
+        self.assertEqual(repair_tool_blocks(list(block)), block)
 
     def test_multi_call_block_survives_when_all_answered(self):
         block = [
@@ -90,7 +125,7 @@ class TestDropIncompleteToolBlocks(unittest.TestCase):
             {"role": "tool", "tool_call_id": "a", "name": "run_shell", "content": "{}"},
             {"role": "tool", "tool_call_id": "b", "name": "run_shell", "content": "{}"},
         ]
-        self.assertEqual(drop_incomplete_tool_blocks(list(block)), block)
+        self.assertEqual(repair_tool_blocks(list(block)), block)
 
 
 class TestMessageHelpers(unittest.TestCase):
@@ -111,10 +146,6 @@ class TestMessageHelpers(unittest.TestCase):
         self.assertEqual(message["role"], "tool")
         self.assertEqual(message["tool_call_id"], "a")
         self.assertIn('"ok"', message["content"])
-
-
-if __name__ == '__main__':
-    unittest.main()
 
 
 class TestStaleImages(unittest.TestCase):

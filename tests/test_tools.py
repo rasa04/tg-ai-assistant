@@ -1,7 +1,9 @@
 import asyncio
+import tracemalloc
 import unittest
 from pathlib import Path
 
+from assistant.config import settings
 from assistant.prompts import system_prompt
 from assistant.tools import ToolContext, all_tools, execute_tool, tool, tool_schemas
 from assistant.tools.registry import _REGISTRY
@@ -54,12 +56,22 @@ class TestShellTool(unittest.TestCase):
         result = asyncio.run(execute_tool("run_shell", {"command": "  "}, ToolContext()))
         self.assertIn("error", result)
 
-    def test_timeout_is_clamped_and_enforced(self):
+    def test_timeout_is_enforced(self):
         result = asyncio.run(execute_tool(
             "run_shell", {"command": "sleep 5", "timeout": 1},
             ToolContext(confirmed=True),
         ))
         self.assertIn("таймаут", result.get("error", "").lower())
+
+    def test_a_model_chosen_timeout_is_clamped(self):
+        # The model picks this number and cannot be trusted with it: unclamped,
+        # one call holds the dialogue's turn lock for over a day. The
+        # confirmation payload carries the value that would actually be used.
+        result = asyncio.run(execute_tool(
+            "run_shell", {"command": "rm -rf /x", "timeout": 99999}, ToolContext()
+        ))
+        self.assertTrue(result["confirmation_required"])
+        self.assertEqual(result["timeout"], settings.shell_timeout_max)
 
     def test_confirmed_command_bypasses_whitelist(self):
         result = asyncio.run(execute_tool(
@@ -70,11 +82,31 @@ class TestShellTool(unittest.TestCase):
 
 class TestFileTools(unittest.TestCase):
     PATH = "/tmp/assistant_tool_test.txt"
+    HUGE = "/tmp/assistant_tool_huge.bin"
 
     def setUp(self):
         Path(self.PATH).unlink(missing_ok=True)
+        Path(self.HUGE).unlink(missing_ok=True)
 
     tearDown = setUp
+
+    def test_a_huge_file_costs_the_cap_not_its_size(self):
+        # The allowed roots hold multi-GB dumps and disk images and the model
+        # picks the path, so reading one whole to return 10 kB of it is how the
+        # process gets OOM-killed - taking every other dialogue with it.
+        # Sparse, so it costs no disk; only the reading strategy shows up here.
+        with open(self.HUGE, 'wb') as handle:
+            handle.truncate(64 * 1024 * 1024)
+
+        tracemalloc.start()
+        result = asyncio.run(execute_tool(
+            "read_file", {"path": self.HUGE}, ToolContext()
+        ))
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+
+        self.assertTrue(result["truncated"])
+        self.assertLess(peak, 5 * 1024 * 1024, "the whole file was materialised")
 
     def test_write_then_read_roundtrip(self):
         written = asyncio.run(execute_tool(
@@ -91,9 +123,11 @@ class TestFileTools(unittest.TestCase):
         self.assertEqual(result["offset"], 0)
 
     def test_negative_offset_reads_the_tail(self):
+        # Bytes, not characters: the file is seeked into rather than read whole
+        # and sliced, so a multi-GB dump costs 10 kB of memory, not its size.
         Path(self.PATH).write_text("НАЧАЛОсерединаКОНЕЦ", encoding='utf-8')
         result = asyncio.run(execute_tool(
-            "read_file", {"path": self.PATH, "offset": -6}, ToolContext()
+            "read_file", {"path": self.PATH, "offset": -12}, ToolContext()
         ))
         self.assertEqual(result["content"], "аКОНЕЦ")
         self.assertFalse(result["truncated"])

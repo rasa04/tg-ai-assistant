@@ -34,9 +34,6 @@ class TurnResult:
     confirm: Optional[str] = None
     pending: List[dict] = field(default_factory=list)
     tokens: int = 0
-    # The provider that actually answered, which may not be the one asked.
-    provider: str = ""
-    model: str = ""
 
 
 async def execute_calls(
@@ -80,7 +77,11 @@ def pending_command(calls: List[dict]) -> str:
         args = json.loads(calls[0]["function"]["arguments"] or "{}")
     except json.JSONDecodeError:
         args = {}
-    return args.get("command") or f'{calls[0]["function"]["name"]}({args})'
+    # Bounded because it goes straight into a Telegram message: write_file's
+    # arguments carry the entire new file body, and a reply over 4096 chars
+    # fails - which used to leave the confirmation armed with nothing on
+    # screen to describe it.
+    return (args.get("command") or f'{calls[0]["function"]["name"]}({args})')[:500]
 
 
 async def run_turn(
@@ -100,8 +101,7 @@ async def run_turn(
         tokens += result.tokens
 
         if result.error:
-            return TurnResult(text=f"⚠️ {result.error}", tokens=tokens,
-                              provider=provider_name, model=model)
+            return TurnResult(text=f"⚠️ {result.error}", tokens=tokens)
 
         if result.tool_calls:
             history.append(assistant_message(
@@ -111,17 +111,16 @@ async def run_turn(
             if remaining is not None:
                 return TurnResult(
                     confirm=pending_command(remaining), pending=remaining,
-                    tokens=tokens, provider=provider_name, model=model,
+                    tokens=tokens,
                 )
             continue
 
         history.append(assistant_message(result.text, provider_name, result.raw))
-        return TurnResult(text=result.text, tokens=tokens,
-                          provider=provider_name, model=model)
+        return TurnResult(text=result.text, tokens=tokens)
 
     return TurnResult(
         text=f"⚠️ Достигнут лимит в {settings.max_tool_rounds} раундов вызова инструментов.",
-        tokens=tokens, provider=provider_name, model=model,
+        tokens=tokens,
     )
 
 
@@ -145,9 +144,6 @@ async def resume_turn(
     if rest:
         remaining = await execute_calls(rest, history, ToolContext(user_id=user_id))
         if remaining is not None:
-            return TurnResult(
-                confirm=pending_command(remaining), pending=remaining,
-                provider=provider_name, model=model,
-            )
+            return TurnResult(confirm=pending_command(remaining), pending=remaining)
 
     return await run_turn(history, providers, provider_name, model, user_id)
