@@ -7,8 +7,12 @@ description: Use when the user wants a file (or short text) delivered to their p
 
 Проект бота: `~/lab/ai/assistant` — корень репозитория, тот,
 где лежит `bot.py` (на другой машине путь свой, дальше подставлять его). Токен и
-получатель берутся из его `.env`: `TELEGRAM_BOT_TOKEN` и первый id из
-`AUTHORIZED_USERS`.
+получатель берутся из его `.env`: `TELEGRAM_BOT_TOKEN` и `OWNER_CHAT_ID`.
+
+Получателя брать **только** из `OWNER_CHAT_ID`, не первым элементом
+`AUTHORIZED_USERS`: там несколько аккаунтов владельца, и первый — не тот, кому
+нужно писать. Нет `OWNER_CHAT_ID` — команды ниже упадут с внятной ошибкой, это и
+надо: молча написать не тому хуже.
 
 Отправка идёт напрямую в Bot API — **процесс бота для этого не нужен**, он
 может быть потушен.
@@ -17,7 +21,7 @@ description: Use when the user wants a file (or short text) delivered to their p
 
 ```bash
 cd ~/lab/ai/assistant && set -a && . ./.env && set +a && \
-curl -sf -F chat_id="${AUTHORIZED_USERS%%[ ,]*}" -F document=@"ПУТЬ/К/ФАЙЛУ" \
+curl -sf -F chat_id="${OWNER_CHAT_ID:?не задан в .env}" -F document=@"ПУТЬ/К/ФАЙЛУ" \
   "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendDocument" -o /dev/null && echo sent
 ```
 
@@ -31,7 +35,7 @@ curl -sf -F chat_id="${AUTHORIZED_USERS%%[ ,]*}" -F document=@"ПУТЬ/К/ФА�
 
 ```bash
 cd ~/lab/ai/assistant && set -a && . ./.env && set +a && \
-curl -sf -F chat_id="${AUTHORIZED_USERS%%[ ,]*}" -F text="ТЕКСТ" \
+curl -sf -F chat_id="${OWNER_CHAT_ID:?не задан в .env}" -F text="ТЕКСТ" \
   "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" -o /dev/null && echo sent
 ```
 
