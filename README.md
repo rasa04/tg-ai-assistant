@@ -101,10 +101,11 @@ assistant/
 ├── prompts.py            системный промпт
 ├── formatting.py         Markdown/HTML → Telegram, нарезка, отправка
 ├── agent.py              цикл модель → инструменты → модель (без Telegram)
-├── handlers/             turn, commands, models, messages, media, confirm, errors
+├── handlers/             turn, menu, commands, models, lid, messages, media,
+│                         confirm, errors
 ├── providers/            base + claude + cerebras + google
-└── tools/                registry, guards, shell, files, system
-tests/                    329 тестов, 100% покрытия, stdlib unittest
+└── tools/                registry, guards, shell, files, sessions, system
+tests/                    386 тестов, stdlib unittest
 ```
 
 Слои зависят строго вниз: `handlers → agent → providers/tools → state/history/config`.
