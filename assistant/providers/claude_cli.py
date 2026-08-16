@@ -20,9 +20,10 @@ import json
 import logging
 import os
 import shutil
+import tempfile
+import time
 from typing import List, Optional
 
-from ..config import settings
 from .base import AIProvider, ChatResult
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,17 @@ DISALLOWED = (
 )
 
 ROLE_LABEL = {'user': 'Пользователь', 'assistant': 'Ассистент'}
+
+# Не settings.provider_timeout: та цифра описывает HTTP-запрос, а здесь локальный
+# агент, который сначала думает (на `max` заметно дольше), а потом ещё и упирается
+# в запрещённые инструменты. Замеры на этой машине: 13с из нейтрального каталога,
+# 26с из каталога проекта, дальше как повезёт.
+TIMEOUT = 180.0
+
+# Каталог, из которого запускается CLI. Свой каталог бота вдвое дороже (git,
+# CLAUDE.md, память проекта грузятся на каждый вызов) и заодно кладёт исходники
+# бота в поле зрения CLI - чата это не касается.
+WORKDIR = tempfile.gettempdir()
 
 
 def flatten(messages: List[dict]) -> tuple[str, str]:
@@ -114,19 +126,24 @@ class ClaudeCodeProvider(AIProvider):
         # возьмёт ключ бота вместо подписки - ровно то, от чего этот провайдер
         # и уходит.
         env = {k: v for k, v in os.environ.items() if not k.startswith('ANTHROPIC_')}
+        started = time.monotonic()
         proc = await asyncio.create_subprocess_exec(
             self.api_key, *argv,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            env=env, start_new_session=True,
+            env=env, cwd=WORKDIR, start_new_session=True,
         )
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(), timeout=settings.provider_timeout
-            )
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=TIMEOUT)
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            return ChatResult(error=f"Claude Code не ответил за {settings.provider_timeout:.0f}с")
+            # Без этой строки таймаут не оставлял в логе ничего, и разбираться
+            # приходилось по памяти пользователя.
+            logger.warning(
+                'claude CLI timed out after %.0fs (model=%s, effort=%s, prompt=%d chars)',
+                TIMEOUT, model, effort or 'default', len(prompt),
+            )
+            return ChatResult(error=f"Claude Code не ответил за {TIMEOUT:.0f}с")
 
         if proc.returncode != 0:
             detail = (stderr or b'').decode('utf-8', 'replace').strip()[:200]
@@ -141,6 +158,10 @@ class ClaudeCodeProvider(AIProvider):
         if envelope.get('is_error'):
             return ChatResult(error=f"Claude Code: {str(envelope.get('result'))[:200]}")
 
+        logger.info(
+            'claude CLI answered in %.1fs (model=%s, effort=%s)',
+            time.monotonic() - started, model, effort or 'default',
+        )
         usage = envelope.get('usage') or {}
         return ChatResult(
             text=str(envelope.get('result') or ''),

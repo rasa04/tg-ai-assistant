@@ -8,7 +8,9 @@ import json
 import unittest
 from unittest import mock
 
-from assistant.providers.claude_cli import ClaudeCodeProvider, DISALLOWED, flatten
+from assistant.providers.claude_cli import (
+    ClaudeCodeProvider, DISALLOWED, WORKDIR, flatten,
+)
 from fakes import run
 
 HISTORY = [
@@ -42,11 +44,13 @@ class CliTestCase(unittest.TestCase):
         self.provider = ClaudeCodeProvider('/usr/local/bin/claude')
         self.argv: list[str] = []
         self.env: dict = {}
+        self.cwd = None
 
     def cli(self, stdout: bytes = None, code: int = 0):
         async def fake(program, *argv, **kwargs):
             self.argv = [program, *argv]
             self.env = kwargs.get('env') or {}
+            self.cwd = kwargs.get('cwd')
             return FakeProcess(envelope() if stdout is None else stdout, code)
 
         patcher = mock.patch('asyncio.create_subprocess_exec', fake)
@@ -85,6 +89,12 @@ class TestTheMachineStaysOutOfReach(CliTestCase):
 
 
 class TestArgv(CliTestCase):
+    def test_the_cli_runs_outside_the_bot_directory(self):
+        # Каталог бота стоит вдвое дороже на каждый вызов и кладёт исходники
+        # бота в поле зрения CLI.
+        self.ask()
+        self.assertEqual(self.cwd, WORKDIR)
+
     def test_the_model_and_effort_reach_the_cli(self):
         self.ask(effort='xhigh')
         self.assertEqual(self.flag('--model'), 'opus')
