@@ -32,10 +32,13 @@ class GoogleAIProvider(AIProvider):
     name = "google"
     env_keys = ("GOOGLE_AI_API_KEY", "GOOGLE_API_KEY")
     preferred_models = (
+        # Свежая flash первой, дальше отступ по поколениям. `*-latest` держим
+        # запасным, а не первым: он молча переезжает на новую модель, а история
+        # в state.pkl переживает такой переезд плохо.
+        "gemini-3.7-flash",
+        "gemini-3.6-flash",
         "gemini-3.5-flash",
         "gemini-flash-latest",
-        "gemini-3-flash-preview",
-        "gemini-2.0-flash",
     )
 
     # Models tried for voice and photo, in order. Kept apart from

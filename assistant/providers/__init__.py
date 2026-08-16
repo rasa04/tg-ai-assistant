@@ -18,7 +18,12 @@ from .google import GoogleAIProvider
 
 logger = logging.getLogger(__name__)
 
-PROVIDERS = (CerebrasProvider, AnthropicProvider, GoogleAIProvider)
+# Порядок решает дефолт: с ним говорит каждый, кто не открывал /model.
+# Gemini первым не за качество вообще, а за русский - открытые модели
+# ломают морфологию («полутрёх»), - и за то, что он один читает голос
+# и фото. Cerebras вторым: он быстрый и служит запасной ногой, когда
+# Google отдаёт 503.
+PROVIDERS = (GoogleAIProvider, CerebrasProvider, AnthropicProvider)
 
 
 async def build_providers() -> Dict[str, AIProvider]:

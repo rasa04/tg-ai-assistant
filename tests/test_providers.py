@@ -52,7 +52,7 @@ class TestDefaultModelSelection(unittest.TestCase):
 
     def test_empty_list_keeps_a_preference(self):
         provider = GoogleAIProvider("key")
-        self.assertEqual(provider.pick_default_model([]), "gemini-3.5-flash")
+        self.assertEqual(provider.pick_default_model([]), provider.preferred_models[0])
 
 
 class FakeModels:
