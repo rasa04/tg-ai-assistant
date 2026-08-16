@@ -87,10 +87,13 @@ sudo visudo -c -f /etc/sudoers.d/pmset      # должно ответить "par
 Дальше режим включается и выключается без пароля:
 
 ```bash
-sudo pmset -a disablesleep 1    # не спать с закрытой крышкой
-sudo pmset -a disablesleep 0    # вернуть как было
-pmset -g | grep -i disablesleep # проверить текущее состояние
+sudo pmset -a disablesleep 1      # не спать с закрытой крышкой
+sudo pmset -a disablesleep 0      # вернуть как было
+pmset -g | grep -i SleepDisabled  # состояние: "SleepDisabled 1" или пусто
 ```
+
+Читается состояние именно как `SleepDisabled` — `disablesleep` это только имя аргумента
+записи, в выводе `pmset -g` его нет, и грепом по нему кажется, что режим не включился.
 
 Настройка **не переживает перезагрузку** — после ребута включать заново. Батарею при
 закрытой крышке жрёт заметно, так что выключать, когда не нужно.
