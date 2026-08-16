@@ -1,11 +1,11 @@
 """Vampire mode: the mac stops sleeping when the lid closes (/lid).
 
-Closing the lid puts the mac to sleep, and with it the bot, the Wi-Fi and every
-Claude Code session - so the switch that keeps them alive has to be reachable
-from the phone, before the lid goes down.
+Closing the lid puts the mac to sleep, and with it the bot and the Wi-Fi - so
+the switch that keeps them alive has to be reachable from the phone, before the
+lid goes down.
 
-Owner-only, like the session tools: this changes how the host behaves, and
-`is_owner` already states who that is.
+Owner-only: this changes how the host behaves, and `is_owner` already states
+who that is.
 """
 import logging
 import re

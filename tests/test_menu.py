@@ -5,18 +5,12 @@ from unittest import mock
 from assistant import state
 from assistant.config import settings
 from assistant.handlers import menu
+from assistant.providers.claude import EFFORTS
 from fakes import FakeContext, FakeMessage, FakeQuery, FakeUpdate, run
 
 OWNER = 7280158232
 SECOND_ACCOUNT = 511703056
 GROUP = -1001234567890
-
-SESSIONS = {"sessions": [
-    {"name": "chatty", "cwd": "/Users/o/lab/ai", "status": "idle",
-     "idle_seconds": 120, "messageable": True},
-    {"name": "deaf", "cwd": "/Users/o/lab/old", "status": "busy",
-     "idle_seconds": 5, "messageable": False},
-]}
 
 
 def targets(markup) -> list[str]:
@@ -44,14 +38,13 @@ class MenuTestCase(unittest.TestCase):
 
 
 class TestWhoSeesWhat(MenuTestCase):
-    def test_the_owner_gets_the_session_and_lid_buttons(self):
+    def test_the_owner_gets_the_lid_button(self):
         markup = self.open_menu().markups[0]
-        self.assertIn('menu:sessions', targets(markup))
         self.assertIn('menu:lid', targets(markup))
 
-    def test_the_second_account_is_offered_neither(self):
+    def test_the_second_account_is_not_offered_it(self):
         markup = self.open_menu(user_id=SECOND_ACCOUNT, chat_id=SECOND_ACCOUNT).markups[0]
-        self.assertNotIn('menu:sessions', targets(markup))
+        self.assertNotIn('menu:lid', targets(markup))
         self.assertIn('menu:model', targets(markup), "остальное должно остаться")
 
     def test_the_owner_in_a_group_is_offered_neither(self):
@@ -62,10 +55,8 @@ class TestWhoSeesWhat(MenuTestCase):
 class TestTapsAreCheckedToo(MenuTestCase):
     """A keyboard the tapper never saw is one edit away: old message, other chat."""
 
-    def test_a_session_tap_from_the_second_account_is_refused(self):
-        with mock.patch.object(menu, 'list_claude_sessions') as listing:
-            query = self.tap('menu:sessions', user_id=SECOND_ACCOUNT, chat_id=SECOND_ACCOUNT)
-        listing.assert_not_called()
+    def test_a_lid_tap_from_the_second_account_is_refused(self):
+        query = self.tap('menu:lid', user_id=SECOND_ACCOUNT, chat_id=SECOND_ACCOUNT)
         self.assertIn("владельцу", query.answers[0])
 
     def test_a_lid_tap_from_a_group_is_refused(self):
@@ -85,28 +76,18 @@ class TestScreens(MenuTestCase):
             query = self.tap(action)
             self.assertIn('menu:main', targets(query.markups[-1]), action)
 
-    def test_sessions_are_listed_unreachable_last(self):
-        async def listing(args, ctx):
-            return SESSIONS
-        with mock.patch.object(menu, 'list_claude_sessions', listing):
-            query = self.tap('menu:sessions')
-        text = query.edited[-1]
-        self.assertLess(text.index('chatty'), text.index('deaf'))
-        self.assertIn('только чтение', text)
+    def test_the_effort_screen_offers_every_level(self):
+        # EFFORTS живёт в providers/claude.py - там, где усилие и применяется.
+        # Без этого теста опечатка в импорте всплывёт только на живом тапе.
+        query = self.tap('menu:effort')
+        self.assertEqual(
+            targets(query.markups[-1]),
+            [f'menu:effort:{level}' for level in EFFORTS] + ['menu:effort:', 'menu:main'],
+        )
 
-    def test_a_refusal_is_shown_rather_than_an_empty_list(self):
-        async def listing(args, ctx):
-            return {"error": "Claude Code доступен только владельцу"}
-        with mock.patch.object(menu, 'list_claude_sessions', listing):
-            query = self.tap('menu:sessions')
-        self.assertIn('только владельцу', query.edited[-1])
-
-    def test_no_sessions_says_so(self):
-        async def listing(args, ctx):
-            return {"sessions": []}
-        with mock.patch.object(menu, 'list_claude_sessions', listing):
-            query = self.tap('menu:sessions')
-        self.assertIn('Ни одной', query.edited[-1])
+    def test_a_chosen_effort_is_remembered(self):
+        self.tap('menu:effort:high')
+        self.assertEqual(state.current_effort(self.context), 'high')
 
 
 if __name__ == '__main__':

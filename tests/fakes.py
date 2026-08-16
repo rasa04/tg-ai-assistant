@@ -98,7 +98,6 @@ class FakeProvider:
     """A provider that answers from a scripted queue."""
 
     name = 'fake'
-    supports_tools = True
 
     def __init__(self, *results: ChatResult, default_model: str = 'm',
                  models: Optional[list] = None):

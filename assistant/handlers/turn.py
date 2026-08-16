@@ -77,12 +77,9 @@ async def take_turn(message, context, turn: dict, user_id: int) -> None:
         # of the tool registry and of who is authorized, and a history pickled
         # to disk outlives both. run_turn already recomputes the tool schemas
         # this way, and the two halves must agree.
-        provider = context.bot_data['providers'][provider_name]
         system = {
             "role": "system",
-            "content": system_prompt(
-                can_use_tools=is_admin(user_id) and provider.supports_tools
-            ),
+            "content": system_prompt(can_use_tools=is_admin(user_id)),
         }
         if history and history[0].get("role") == "system":
             history[0] = system

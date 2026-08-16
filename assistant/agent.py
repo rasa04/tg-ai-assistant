@@ -53,13 +53,6 @@ async def execute_calls(
         return None
 
     for index, call in enumerate(calls):
-        # A tool has brought back text somebody else wrote, and that text is
-        # model input now. Whatever it talks the model into doing next gets a
-        # ⚠️ card in front of it - read_file and the whitelisted shell commands
-        # would otherwise run unseen.
-        if ctx.tainted and not ctx.confirmed:
-            return calls[index:]
-
         name = call["function"]["name"]
         try:
             args = json.loads(call["function"]["arguments"] or "{}")
@@ -96,7 +89,7 @@ def pending_command(calls: List[dict]) -> str:
 async def run_turn(
     history: List[dict], providers: Dict[str, AIProvider],
     provider_name: str, model: str, user_id: int,
-    chat_id: Optional[int] = None, tainted: bool = False, effort: str = "",
+    chat_id: Optional[int] = None, effort: str = "",
 ) -> TurnResult:
     """Drives the conversation until the model answers or the round limit hits.
 
@@ -105,9 +98,8 @@ async def run_turn(
     so a caller that forgets it loses those tools rather than leaks through
     them.
     """
-    provider = providers[provider_name]
-    tools = tool_schemas() if is_admin(user_id) and provider.supports_tools else None
-    ctx = ToolContext(user_id=user_id, chat_id=chat_id, tainted=tainted)
+    tools = tool_schemas() if is_admin(user_id) else None
+    ctx = ToolContext(user_id=user_id, chat_id=chat_id)
     tokens = 0
 
     for _ in range(settings.max_tool_rounds):
@@ -149,8 +141,6 @@ async def resume_turn(
     chat_id: Optional[int] = None, effort: str = "",
 ) -> TurnResult:
     """Continues a turn that stopped for a confirmation."""
-    # One context for the whole resumption, so a tool that taints it during the
-    # approved call still guards the calls behind it and the rounds after.
     ctx = ToolContext(user_id=user_id, chat_id=chat_id)
     if approved:
         logger.info('User %s approved %s', user_id, calls[0]["function"]["name"])
@@ -172,6 +162,5 @@ async def resume_turn(
             return TurnResult(confirm=pending_command(remaining), pending=remaining)
 
     return await run_turn(
-        history, providers, provider_name, model, user_id, chat_id, ctx.tainted,
-        effort=effort,
+        history, providers, provider_name, model, user_id, chat_id, effort=effort,
     )

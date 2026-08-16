@@ -296,7 +296,7 @@ class TestBuildProviders(unittest.TestCase):
     def test_the_real_registry_is_what_ships(self):
         self.assertEqual(
             {cls.name for cls in PROVIDERS},
-            {'anthropic', 'claude-code', 'cerebras', 'google'},
+            {'anthropic', 'cerebras', 'google'},
         )
 
 

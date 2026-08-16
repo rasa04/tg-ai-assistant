@@ -57,9 +57,6 @@ class AIProvider(ABC):
     env_keys: tuple[str, ...] = ()
     # Models to prefer as the default, best first.
     preferred_models: tuple[str, ...] = ()
-    # False for a provider that cannot call the bot's tools, so the system
-    # prompt stops advertising what this turn has no way to run.
-    supports_tools: bool = True
 
     def __init__(self, api_key: str):
         self.api_key = api_key

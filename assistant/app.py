@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 async def post_init(app) -> None:
     providers = await build_providers()
+    # The first one that came up, in PROVIDERS order - see providers/__init__.
     first = next(iter(providers))
 
     app.bot_data['providers'] = providers

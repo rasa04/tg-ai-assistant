@@ -71,11 +71,12 @@ ALLOWED_BASE_PATHS = [
 # only asks before *overwriting*, so creating one would never prompt.
 PROTECTED_FOR_WRITING = PROJECT_ROOT
 
-# Claude Code runs with more rights on this host than the bot has, so reaching
-# it is the owner's alone - by the CLI itself, or by the state and transcripts
-# under ~/.claude. `\bclaude\b` also catches `sh -c "claude …"`, which no
-# per-token check can see into; the path check below catches the obfuscated
-# spellings the regex misses (`cat ~/.cl?ude/sessions/*.json`).
+# The bot does not run Claude Code for anybody, owner included: driving the CLI
+# from a bot is exactly the automated access the consumer terms forbid, and
+# ~/.claude is where its state and transcripts live. `\bclaude\b` also catches
+# `sh -c "claude …"`, which no per-token check can see into; the path check
+# below catches the obfuscated spellings the regex misses
+# (`cat ~/.cl?ude/sessions/*.json`).
 CLAUDE_HOME = Path.home() / '.claude'
 CLAUDE_RE = re.compile(r'\bclaude\b', re.I)
 
@@ -96,8 +97,8 @@ def is_owner(ctx: ToolContext) -> bool:
 def touches_claude(command: str) -> bool:
     """True when a shell command runs the claude CLI or reads ~/.claude.
 
-    Confirmation is no substitute for this check: the card is shown to whoever
-    asked, so a non-owner would simply approve their own request.
+    The refusal it drives is unconditional. Confirmation is no substitute: the
+    card is shown to whoever asked, so they would simply approve themselves.
     """
     if CLAUDE_RE.search(command or ''):
         return True

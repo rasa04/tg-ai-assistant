@@ -135,8 +135,8 @@ class TestWriteGuard(unittest.TestCase):
 
 
 class TestClaudeScope(unittest.TestCase):
-    """What run_shell hands to the owner only. Confirmation is no substitute:
-    the card goes to whoever asked, and they approve it themselves."""
+    """What run_shell refuses outright, for everybody. Confirmation is no
+    substitute: the card goes to whoever asked, and they approve it themselves."""
 
     def test_the_cli_and_its_home_are_recognised(self):
         for command in ("claude agents --json",

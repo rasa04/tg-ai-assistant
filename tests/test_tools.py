@@ -2,10 +2,11 @@ import asyncio
 import tracemalloc
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from assistant.config import settings
 from assistant.prompts import system_prompt
-from assistant.tools import ToolContext, all_tools, execute_tool, tool, tool_schemas
+from assistant.tools import ToolContext, all_tools, execute_tool, shell, tool, tool_schemas
 from assistant.tools.registry import _REGISTRY
 
 
@@ -14,10 +15,7 @@ class TestRegistry(unittest.TestCase):
         names = {spec.name for spec in all_tools()}
         self.assertEqual(
             names,
-            {
-                "run_shell", "get_system_info", "read_file", "write_file", "list_dir",
-                "list_claude_sessions", "send_to_claude_session",
-            },
+            {"run_shell", "get_system_info", "read_file", "write_file", "list_dir"},
         )
 
     def test_schemas_are_openai_shaped(self):
@@ -81,6 +79,67 @@ class TestShellTool(unittest.TestCase):
             "run_shell", {"command": "printf ok"}, ToolContext(confirmed=True)
         ))
         self.assertEqual(result.get("stdout"), "ok")
+
+
+class TestTheShellDoesNotRunClaude(unittest.TestCase):
+    """Запускать Claude Code из бота нельзя никому: это доступ к сервису
+    автоматическими средствами. run_shell умеет выговорить и запуск CLI, и
+    чтение ~/.claude, поэтому отказ живёт здесь - и не как подтверждение, карточку
+    показывают тому же, кто её и нажмёт."""
+
+    OWNER = 7280158232
+    SECOND_ACCOUNT = 511703056
+    RELAY = ("claude -p 'скажи X' --model claude-haiku-4-5-20251001 "
+             "--allowedTools SendMessage --output-format json")
+
+    def setUp(self):
+        saved = settings.owner_id
+        object.__setattr__(settings, 'owner_id', self.OWNER)
+        self.addCleanup(object.__setattr__, settings, 'owner_id', saved)
+        # Ничто здесь не должно дойти до настоящей оболочки: без гарда
+        # подтверждённые вызовы ниже ушли бы в живую сессию по-настоящему.
+        self.ran = mock.AsyncMock(return_value={"stdout": "SHOULD NOT RUN"})
+        patcher = mock.patch.object(shell, 'run_command', self.ran)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def shell(self, command, user_id, confirmed=False) -> dict:
+        return asyncio.run(execute_tool("run_shell", {"command": command}, ToolContext(
+            user_id=user_id, chat_id=user_id, confirmed=confirmed,
+        )))
+
+    def refused(self, command, user_id, **kwargs) -> None:
+        result = self.shell(command, user_id, **kwargs)
+        self.assertIn("Claude Code", result.get("error", ""), command)
+        self.assertFalse(self.ran.called, command)
+
+    def test_the_owner_is_refused_too(self):
+        # Раньше владельцу это было можно - в этом и была автоматизация.
+        for confirmed in (False, True):
+            self.refused("claude --version", self.OWNER, confirmed=confirmed)
+            self.refused(self.RELAY, self.OWNER, confirmed=confirmed)
+
+    def test_nobody_can_relay_through_the_shell(self):
+        # Подтверждение тут не барьер: ⚠️-карточка приходит в чат самого
+        # просящего, и он сам жмёт ✅.
+        for confirmed in (False, True):
+            self.refused(self.RELAY, self.SECOND_ACCOUNT, confirmed=confirmed)
+
+    def test_the_session_state_and_transcripts_stay_unread(self):
+        # cat/ls/grep - в белом списке read-only, то есть раньше эти команды
+        # выполнялись вообще без подтверждения.
+        for user_id in (self.OWNER, self.SECOND_ACCOUNT):
+            for command in ("ls ~/.claude/sessions",
+                            "cat ~/.claude/sessions/1234.json",
+                            "tail -n 5000 ~/.claude/projects/-Users-o/abc.jsonl",
+                            "grep -r msg_id ~/.claude/projects",
+                            # Потокенная проверка сюда не заглянет.
+                            "sh -c 'claude agents --json'"):
+                self.refused(command, user_id)
+
+    def test_ordinary_commands_are_untouched(self):
+        self.shell("printf ok", self.SECOND_ACCOUNT, confirmed=True)
+        self.assertTrue(self.ran.called)
 
 
 class TestFileTools(unittest.TestCase):

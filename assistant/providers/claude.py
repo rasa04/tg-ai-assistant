@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 # anything close to it to Telegram.
 MAX_TOKENS = 16_000
 
+# Thinking depth, cheapest first. Lives here because this is the only place it
+# is applied (`output_config`); the menu imports it to draw its buttons.
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
+
 OAUTH_BETA = "oauth-2025-04-20"
 
 

@@ -55,9 +55,10 @@ class Settings:
     max_message_age: int = 300
 
     # Access control
-    # The one account allowed to drive Claude Code sessions. Not just an
-    # authorized user: that set holds several accounts and a whole group
-    # inherits access from any one of them. 0 means nobody.
+    # The one account that gets /lid, the vampire mode and the owner buttons in
+    # /menu, and the address the skill delivers to. Not just an authorized user:
+    # that set holds several accounts and a whole group inherits access from any
+    # one of them. 0 means nobody.
     owner_id: int = 0
     rate_limit_window: int = 60
     max_requests_per_window: int = 20

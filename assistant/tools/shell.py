@@ -5,7 +5,7 @@ import os
 import signal
 
 from ..config import settings
-from .guards import is_command_allowed, is_owner, touches_claude
+from .guards import is_command_allowed, touches_claude
 from .registry import ToolContext, tool
 
 logger = logging.getLogger(__name__)
@@ -80,14 +80,13 @@ async def run_shell(args: dict, ctx: ToolContext) -> dict:
     # The model chooses this value, so it cannot be trusted to be sane.
     timeout = max(1, min(timeout, settings.shell_timeout_max))
 
-    # Before everything else, and never behind `if ctx.confirmed`: without this
-    # the owner-only session tools are decorative, because `claude -p ...
-    # --allowedTools SendMessage` and `cat ~/.claude/sessions/*.json` do the
-    # same job from here - the first through a confirmation the requester
-    # approves themselves, the second with no confirmation at all.
-    if touches_claude(command) and not is_owner(ctx):
+    # Before everything else, and never behind `if ctx.confirmed`: the card is
+    # shown to whoever asked, so a confirmation is theirs to approve. Nobody
+    # gets past this, the owner included: `claude -p` from a bot is access to
+    # the service by automated means, which is what we are walking away from.
+    if touches_claude(command):
         logger.info('Claude-scoped shell command refused for user %s', ctx.user_id)
-        return {"error": "Claude Code доступен только владельцу бота, в личном чате"}
+        return {"error": "Бот не запускает Claude Code и не читает ~/.claude"}
 
     if not ctx.confirmed and not is_command_allowed(command):
         return {"confirmation_required": True, "command": command, "timeout": timeout}
