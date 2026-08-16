@@ -55,6 +55,10 @@ class Settings:
     max_message_age: int = 300
 
     # Access control
+    # The one account allowed to drive Claude Code sessions. Not just an
+    # authorized user: that set holds several accounts and a whole group
+    # inherits access from any one of them. 0 means nobody.
+    owner_id: int = 0
     rate_limit_window: int = 60
     max_requests_per_window: int = 20
     chat_cache_ttl: int = 300
@@ -79,6 +83,7 @@ class Settings:
         return cls(
             telegram_token=os.getenv('TELEGRAM_BOT_TOKEN'),
             authorized_users=parse_user_ids(os.getenv('AUTHORIZED_USERS', '')),
+            owner_id=_env('OWNER_CHAT_ID', 0),
             # Only the knobs .env.dist documents are read from the environment.
             # The rest are dataclass defaults: an override nobody can discover
             # without reading this file is not a setting, it is a constant.

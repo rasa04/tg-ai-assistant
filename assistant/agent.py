@@ -53,6 +53,13 @@ async def execute_calls(
         return None
 
     for index, call in enumerate(calls):
+        # A tool has brought back text somebody else wrote, and that text is
+        # model input now. Whatever it talks the model into doing next gets a
+        # ⚠️ card in front of it - read_file and the whitelisted shell commands
+        # would otherwise run unseen.
+        if ctx.tainted and not ctx.confirmed:
+            return calls[index:]
+
         name = call["function"]["name"]
         try:
             args = json.loads(call["function"]["arguments"] or "{}")
@@ -80,17 +87,26 @@ def pending_command(calls: List[dict]) -> str:
     # Bounded because it goes straight into a Telegram message: write_file's
     # arguments carry the entire new file body, and a reply over 4096 chars
     # fails - which used to leave the confirmation armed with nothing on
-    # screen to describe it.
-    return (args.get("command") or f'{calls[0]["function"]["name"]}({args})')[:500]
+    # screen to describe it. Head *and* tail, because approving a command whose
+    # end was never shown is approving it blind.
+    shown = args.get("command") or f'{calls[0]["function"]["name"]}({args})'
+    return shown if len(shown) <= 500 else f'{shown[:347]}\n…\n{shown[-150:]}'
 
 
 async def run_turn(
     history: List[dict], providers: Dict[str, AIProvider],
     provider_name: str, model: str, user_id: int,
+    chat_id: Optional[int] = None, tainted: bool = False,
 ) -> TurnResult:
-    """Drives the conversation until the model answers or the round limit hits."""
+    """Drives the conversation until the model answers or the round limit hits.
+
+    `chat_id` is where the answer will be published - the owner-only tools
+    refuse a group even when the owner is the one asking. It defaults to None
+    so a caller that forgets it loses those tools rather than leaks through
+    them.
+    """
     tools = tool_schemas() if is_admin(user_id) else None
-    ctx = ToolContext(user_id=user_id)
+    ctx = ToolContext(user_id=user_id, chat_id=chat_id, tainted=tainted)
     tokens = 0
 
     for _ in range(settings.max_tool_rounds):
@@ -127,12 +143,18 @@ async def run_turn(
 async def resume_turn(
     history: List[dict], calls: List[dict], approved: bool,
     providers: Dict[str, AIProvider], provider_name: str, model: str, user_id: int,
+    chat_id: Optional[int] = None,
 ) -> TurnResult:
     """Continues a turn that stopped for a confirmation."""
+    # One context for the whole resumption, so a tool that taints it during the
+    # approved call still guards the calls behind it and the rounds after.
+    ctx = ToolContext(user_id=user_id, chat_id=chat_id)
     if approved:
         logger.info('User %s approved %s', user_id, calls[0]["function"]["name"])
         # Only the head runs confirmed - the calls behind it were never shown.
-        await execute_calls(calls[:1], history, ToolContext(user_id=user_id, confirmed=True))
+        ctx.confirmed = True
+        await execute_calls(calls[:1], history, ctx)
+        ctx.confirmed = False
         rest = calls[1:]
     else:
         logger.info('User %s denied %s', user_id, calls[0]["function"]["name"])
@@ -142,8 +164,10 @@ async def resume_turn(
         rest = []
 
     if rest:
-        remaining = await execute_calls(rest, history, ToolContext(user_id=user_id))
+        remaining = await execute_calls(rest, history, ctx)
         if remaining is not None:
             return TurnResult(confirm=pending_command(remaining), pending=remaining)
 
-    return await run_turn(history, providers, provider_name, model, user_id)
+    return await run_turn(
+        history, providers, provider_name, model, user_id, chat_id, ctx.tainted
+    )

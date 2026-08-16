@@ -1,11 +1,15 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from assistant.config import PACKAGE_DIR, PROJECT_ROOT
 from assistant.tools.guards import (
     ALLOWED_COMMANDS,
+    CLAUDE_HOME,
     is_command_allowed,
     is_path_allowed,
     is_write_allowed,
+    touches_claude,
 )
 
 
@@ -128,6 +132,34 @@ class TestWriteGuard(unittest.TestCase):
 
     def test_work_directories_are_still_writable(self):
         self.assertTrue(is_write_allowed("/tmp/notes.md"))
+
+
+class TestClaudeScope(unittest.TestCase):
+    """What run_shell hands to the owner only. Confirmation is no substitute:
+    the card goes to whoever asked, and they approve it themselves."""
+
+    def test_the_cli_and_its_home_are_recognised(self):
+        for command in ("claude agents --json",
+                        "/usr/local/bin/claude -p hi --allowedTools SendMessage",
+                        "sh -c 'claude -p hi'",
+                        "cat ~/.claude/sessions/1234.json",
+                        "grep -r msg_id ~/.claude/projects"):
+            self.assertTrue(touches_claude(command), command)
+
+    def test_ordinary_commands_are_left_alone(self):
+        for command in ("ls /tmp", "ps aux", "cat ~/lab/ai/assistant/README.md",
+                        "grep -r todo ~/lab"):
+            self.assertFalse(touches_claude(command), command)
+
+    def test_a_symlink_is_not_a_way_round_it(self):
+        # The path check exists for the spellings the word never appears in.
+        with TemporaryDirectory() as tmp:
+            link = Path(tmp) / 'shortcut'
+            link.symlink_to(CLAUDE_HOME)
+            self.assertTrue(touches_claude(f"cat {link}/sessions/1234.json"))
+
+    def test_unparsable_quoting_fails_closed(self):
+        self.assertTrue(touches_claude("cat 'unbalanced"))
 
 
 if __name__ == '__main__':

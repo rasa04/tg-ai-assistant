@@ -11,4 +11,4 @@ from .registry import (  # noqa: F401
     tool,
     tool_schemas,
 )
-from . import files, shell, system  # noqa: F401  (registers the tools)
+from . import files, sessions, shell, system  # noqa: F401  (registers the tools)

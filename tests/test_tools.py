@@ -14,7 +14,10 @@ class TestRegistry(unittest.TestCase):
         names = {spec.name for spec in all_tools()}
         self.assertEqual(
             names,
-            {"run_shell", "get_system_info", "read_file", "write_file", "list_dir"},
+            {
+                "run_shell", "get_system_info", "read_file", "write_file", "list_dir",
+                "list_claude_sessions", "send_to_claude_session",
+            },
         )
 
     def test_schemas_are_openai_shaped(self):

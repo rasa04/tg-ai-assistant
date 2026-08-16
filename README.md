@@ -51,6 +51,26 @@ Long-polling, вебхук не нужен. Логи — в консоль и в
 shell-команда (до 120с) замораживали бы бота целиком, вместе с `/reset` и
 кнопкой отмены.
 
+### Чтобы мак не заснул с закрытой крышкой
+
+Закрытая крышка усыпляет мак вместе с ботом, Wi-Fi и всеми сессиями Claude Code —
+из Telegram в этот момент не докричаться. `caffeinate` не помогает: он держит машину
+от простоя, а не от крышки. Нужен `pmset disablesleep`, а тот требует root.
+
+Один раз выдать право без пароля — ровно на два аргумента, не на весь `pmset`
+(иначе то же правило разрешило бы `pmset schedule shutdown`):
+
+```bash
+echo 'ВАШ_ЮЗЕР ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0' \
+  | sudo tee /etc/sudoers.d/pmset >/dev/null
+sudo chmod 440 /etc/sudoers.d/pmset
+sudo visudo -c -f /etc/sudoers.d/pmset      # ждём "parsed OK"
+```
+
+Дальше это делается прямо из чата, отдельного инструмента не нужно: `pmset -g` в белом
+списке и отвечает сразу, а `sudo pmset -a disablesleep 1` уходит через подтверждение —
+одна кнопка. Настройка не переживает перезагрузку.
+
 ## Скилл для Claude Code
 
 `.claude/skills/ai-assistant/` — лежит в репозитории, приезжает вместе с

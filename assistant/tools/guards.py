@@ -10,7 +10,8 @@ import re
 import shlex
 from pathlib import Path
 
-from ..config import PROJECT_ROOT
+from ..config import PROJECT_ROOT, settings
+from .registry import ToolContext
 
 # Read-only diagnostics that may run without asking. Anything that can write,
 # install, deploy or execute arbitrary code is deliberately absent: it still
@@ -69,6 +70,50 @@ ALLOWED_BASE_PATHS = [
 # dropped into site-packages is code the next start executes - while write_file
 # only asks before *overwriting*, so creating one would never prompt.
 PROTECTED_FOR_WRITING = PROJECT_ROOT
+
+# Claude Code runs with more rights on this host than the bot has, so reaching
+# it is the owner's alone - by the CLI itself, or by the state and transcripts
+# under ~/.claude. `\bclaude\b` also catches `sh -c "claude …"`, which no
+# per-token check can see into; the path check below catches the obfuscated
+# spellings the regex misses (`cat ~/.cl?ude/sessions/*.json`).
+CLAUDE_HOME = Path.home() / '.claude'
+CLAUDE_RE = re.compile(r'\bclaude\b', re.I)
+
+
+def is_owner(ctx: ToolContext) -> bool:
+    """True only for OWNER_CHAT_ID writing in its own private chat.
+
+    is_admin() would not do: AUTHORIZED_USERS holds several accounts and a
+    whole group inherits access from one member. The chat matters as much as
+    the sender - the answer is delivered to the chat the request came from, so
+    the owner asking in a group would publish it there. Read from `settings` at
+    call time so an unset OWNER_CHAT_ID refuses everyone, id 0 included.
+    """
+    owner = settings.owner_id
+    return bool(owner) and ctx.user_id == owner and ctx.chat_id == owner
+
+
+def touches_claude(command: str) -> bool:
+    """True when a shell command runs the claude CLI or reads ~/.claude.
+
+    Confirmation is no substitute for this check: the card is shown to whoever
+    asked, so a non-owner would simply approve their own request.
+    """
+    if CLAUDE_RE.search(command or ''):
+        return True
+    try:
+        tokens = shlex.split(command or '')
+    except ValueError:  # unbalanced quotes - fail closed
+        return True
+    expanded = [
+        match for token in tokens for match in glob.glob(os.path.expanduser(token))
+    ]
+    home = CLAUDE_HOME.resolve()
+    for token in tokens + expanded:
+        target = resolve(token)
+        if target is not None and (target == home or home in target.parents):
+            return True
+    return False
 
 
 def is_command_allowed(command: str) -> bool:

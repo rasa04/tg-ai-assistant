@@ -37,9 +37,20 @@ class ToolContext:
 
     Deliberately no bot handle: this package imports nothing from telegram,
     and a slot for one is how the first tool acquires a transport dependency.
+
+    `chat_id` is where the answer will be published, which is a separate
+    question from who asked: in a group the two differ and everyone reads the
+    result. `tainted` is set by a tool that brought back text somebody else
+    wrote - from there on the turn needs a human in front of every tool call,
+    because that text is now model input.
+
+    Both default to the safe answer, so a caller that forgets them loses
+    access rather than gains it.
     """
     user_id: Optional[int] = None
     confirmed: bool = False
+    chat_id: Optional[int] = None
+    tainted: bool = False
 
 
 ToolHandler = Callable[[dict, ToolContext], Awaitable[dict]]

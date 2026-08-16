@@ -268,6 +268,14 @@ class TestPendingCommand(unittest.TestCase):
         label = pending_command([call(name="write_file", arguments=arguments)])
         self.assertLessEqual(len(label), 500)
 
+    def test_a_long_command_shows_its_end_too(self):
+        # Head only means approving something whose tail was never on screen -
+        # and the tail is where a command does its damage.
+        command = "echo " + "x" * 800 + " && rm -rf /tmp/x"
+        label = pending_command([call(arguments=json.dumps({"command": command}))])
+        self.assertLessEqual(len(label), 500)
+        self.assertIn("rm -rf /tmp/x", label)
+
     def test_a_shell_command_is_shown_as_itself(self):
         label = pending_command([call(arguments='{"command": "rm -rf /tmp/x"}')])
         self.assertEqual(label, "rm -rf /tmp/x")

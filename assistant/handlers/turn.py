@@ -90,7 +90,8 @@ async def take_turn(message, context, turn: dict, user_id: int) -> None:
         state.park_task(context, message.chat_id, user_id, asyncio.current_task())
         try:
             result = await run_turn(
-                history, context.bot_data['providers'], provider_name, model, user_id
+                history, context.bot_data['providers'], provider_name, model, user_id,
+                message.chat_id,
             )
             await deliver(message, context, user_id, result)
         finally:
@@ -107,6 +108,7 @@ async def resume(message, context, user_id: int, calls: list, approved: bool) ->
             result = await resume_turn(
                 state.get_history(context, user_id), calls, approved,
                 context.bot_data['providers'], provider_name, model, user_id,
+                message.chat_id,
             )
             await deliver(message, context, user_id, result)
         finally:
