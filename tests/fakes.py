@@ -98,6 +98,7 @@ class FakeProvider:
     """A provider that answers from a scripted queue."""
 
     name = 'fake'
+    supports_tools = True
 
     def __init__(self, *results: ChatResult, default_model: str = 'm',
                  models: Optional[list] = None):
@@ -106,8 +107,10 @@ class FakeProvider:
         self._models = models if models is not None else ['m', 'm2']
         self.closed = False
         self.invalidated = False
+        self.efforts: list[str] = []  # усилие каждого хода, чтобы проверить проброс
 
-    async def chat_completion(self, messages, model, tools=None):
+    async def chat_completion(self, messages, model, tools=None, effort=""):
+        self.efforts.append(effort)
         return self.results.pop(0) if len(self.results) > 1 else self.results[0]
 
     async def list_models(self):

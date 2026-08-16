@@ -17,6 +17,7 @@ from ..access import is_admin
 from ..tools.guards import is_owner
 from ..tools.registry import ToolContext
 from . import commands, lid, models
+from ..providers.claude_cli import EFFORTS
 from ..tools.sessions import list_claude_sessions
 
 logger = logging.getLogger(__name__)
@@ -36,11 +37,14 @@ def context_of(update: Update) -> ToolContext:
 
 
 def main_keyboard(owner: bool) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton('🤖 Модель', callback_data='menu:model')]]
+    rows = [[
+        InlineKeyboardButton('🤖 Модель', callback_data='menu:model'),
+        InlineKeyboardButton('🎚 Усилие', callback_data='menu:effort'),
+    ]]
     if owner:
         rows.append([
             InlineKeyboardButton('🧠 Сессии Claude', callback_data='menu:sessions'),
-            InlineKeyboardButton('🖥 Крышка', callback_data='menu:lid'),
+            InlineKeyboardButton('🧛 Вампир', callback_data='menu:lid'),
         ])
     rows.append([
         InlineKeyboardButton('🧹 Очистить историю', callback_data='menu:reset'),
@@ -52,7 +56,25 @@ def main_keyboard(owner: bool) -> InlineKeyboardMarkup:
 
 def title(context) -> str:
     provider_name, model = state.current_choice(context)
-    return f"🤖 {provider_name} · {model}\n\nЧто делаем?"
+    effort = state.current_effort(context)
+    return (
+        f"🤖 {provider_name} · {model}"
+        + (f" · усилие {effort}" if effort else "")
+        + "\n\nЧто делаем?"
+    )
+
+
+def effort_keyboard(current: str) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton(
+        f"{'✅ ' if level == current else ''}{level}",
+        callback_data=f"menu:effort:{level}",
+    ) for level in EFFORTS]]
+    rows.append([
+        InlineKeyboardButton(f"{'✅ ' if not current else ''}по умолчанию",
+                             callback_data='menu:effort:'),
+        BACK,
+    ])
+    return InlineKeyboardMarkup(rows)
 
 
 async def show_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -95,6 +117,10 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     action = query.data.split(':', 1)[1]
+    # menu:effort:high - выбор, menu:effort - экран.
+    if action.startswith('effort:'):
+        state.remember_choice(context, effort=action.split(':', 1)[1])
+        action = 'effort'
     owner = is_owner(ctx)
 
     if action == 'main':
@@ -138,6 +164,16 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await query.edit_message_text(
             commands.cancel_turn(context, ctx.chat_id, ctx.user_id),
             reply_markup=InlineKeyboardMarkup([[BACK]]),
+        )
+
+    elif action == 'effort':
+        effort = state.current_effort(context)
+        await query.edit_message_text(
+            "🎚 Глубина рассуждений\n\n"
+            "Действует на Claude — и на подписку через CLI, и на API.\n"
+            "Остальные провайдеры этого не умеют и просто игнорируют.\n\n"
+            f"Сейчас: {effort or 'по умолчанию провайдера'}",
+            reply_markup=effort_keyboard(effort),
         )
 
     elif action == 'stats':

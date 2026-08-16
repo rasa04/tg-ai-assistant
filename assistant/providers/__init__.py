@@ -14,11 +14,12 @@ from typing import Dict
 from .base import AIProvider
 from .cerebras import CerebrasProvider
 from .claude import AnthropicProvider
+from .claude_cli import ClaudeCodeProvider
 from .google import GoogleAIProvider
 
 logger = logging.getLogger(__name__)
 
-PROVIDERS = (CerebrasProvider, AnthropicProvider, GoogleAIProvider)
+PROVIDERS = (CerebrasProvider, ClaudeCodeProvider, AnthropicProvider, GoogleAIProvider)
 
 
 async def build_providers() -> Dict[str, AIProvider]:

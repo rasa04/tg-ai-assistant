@@ -220,7 +220,7 @@ class TestModelCache(unittest.TestCase):
 
             async def initialize(self): ...
             async def close(self): ...
-            async def chat_completion(self, messages, model, tools=None): ...
+            async def chat_completion(self, messages, model, tools=None, effort=""): ...
 
             async def fetch_models(self):
                 self.fetches += 1
@@ -260,7 +260,7 @@ class StubProvider(AIProvider):
     async def initialize(self): ...
     async def close(self): ...
     async def fetch_models(self): return []
-    async def chat_completion(self, messages, model, tools=None): ...
+    async def chat_completion(self, messages, model, tools=None, effort=""): ...
 
 
 class TestBuildProviders(unittest.TestCase):
@@ -295,7 +295,8 @@ class TestBuildProviders(unittest.TestCase):
 
     def test_the_real_registry_is_what_ships(self):
         self.assertEqual(
-            {cls.name for cls in PROVIDERS}, {'anthropic', 'cerebras', 'google'}
+            {cls.name for cls in PROVIDERS},
+            {'anthropic', 'claude-code', 'cerebras', 'google'},
         )
 
 

@@ -205,7 +205,8 @@ class AnthropicProvider(AIProvider):
         return f" Лимит обновится примерно через {minutes} мин."
 
     async def chat_completion(
-        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None
+        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None,
+        effort: str = "",
     ) -> ChatResult:
         try:
             system = next(
@@ -226,8 +227,11 @@ class AnthropicProvider(AIProvider):
             # Opt-in, because `effort` is a 400 on the older models the same
             # menu offers (haiku-4-5, sonnet-4-5) - an unset knob keeps every
             # model working, a set one cuts the bill on those that take it.
-            if settings.claude_effort:
-                params["output_config"] = {"effort": settings.claude_effort}
+            # Выбор пользователя в меню бьёт ANTHROPIC_EFFORT: переменная - это
+            # дефолт машины, а меню - то, что человек только что нажал.
+            chosen = effort or settings.claude_effort
+            if chosen:
+                params["output_config"] = {"effort": chosen}
             # ponytail: thinking is left alone. On opus-5 it is on by default,
             # and turning it off there is how a tool call comes back as plain
             # text that never runs - a worse failure than the tokens it saves.

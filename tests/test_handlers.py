@@ -449,7 +449,7 @@ class TestTurnLock(FlowTestCase):
                 super().__init__(ChatResult(text='ответ'))
                 self.inside = 0
 
-            async def chat_completion(self, messages, model, tools=None):
+            async def chat_completion(self, messages, model, tools=None, effort=""):
                 self.inside += 1
                 overlapped.append(self.inside)
                 # Long enough for the second turn to barge in if it can.
@@ -497,7 +497,7 @@ class TestTurnLock(FlowTestCase):
                 super().__init__()
                 self.turns = 0
 
-            async def chat_completion(self, messages, model, tools=None):
+            async def chat_completion(self, messages, model, tools=None, effort=""):
                 self.turns += 1
                 await asyncio.sleep(0.05)
                 # Only the first turn asks to run something dangerous.

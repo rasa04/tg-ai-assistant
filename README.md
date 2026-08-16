@@ -19,6 +19,9 @@ chmod 600 .env          # в .env лежат ключи
 mkdir -p ~/.claude/skills && ln -sfn "$PWD/.claude/skills/ai-assistant" ~/.claude/skills/ai-assistant
 ```
 
+Провайдер `claude-code` ключа не требует: он появляется сам, если на машине есть
+CLI `claude`, и отвечает по подписке, а не по API-тарифу.
+
 | Переменная | Обязательна | Назначение |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | да | токен от @BotFather |
@@ -51,7 +54,7 @@ Long-polling, вебхук не нужен. Логи — в консоль и в
 shell-команда (до 120с) замораживали бы бота целиком, вместе с `/reset` и
 кнопкой отмены.
 
-### Чтобы мак не заснул с закрытой крышкой
+### Режим вампира: мак не спит с закрытой крышкой
 
 Закрытая крышка усыпляет мак вместе с ботом, Wi-Fi и всеми сессиями Claude Code —
 из Telegram в этот момент не докричаться. `caffeinate` не помогает: он держит машину
@@ -67,7 +70,7 @@ sudo chmod 440 /etc/sudoers.d/pmset
 sudo visudo -c -f /etc/sudoers.d/pmset      # ждём "parsed OK"
 ```
 
-Дальше — кнопка «🖥 Крышка» в `/menu` (или команда `/lid`): показывает состояние
+Дальше — кнопка «🧛 Вампир» в `/menu` (или команда `/lid`): показывает состояние
 и переключает двумя кнопками.
 Только владельцу и только в личке (`is_owner`), как и инструменты сессий: это меняет
 поведение хоста. Настройка не переживает перезагрузку.
@@ -75,6 +78,12 @@ sudo visudo -c -f /etc/sudoers.d/pmset      # ждём "parsed OK"
 Проверка состояния — `pmset -g | grep -i SleepDisabled`: включено, если печатает
 `SleepDisabled 1`, и пусто, когда выключено (строки в выводе просто нет — по имени
 `disablesleep` не ищется, так называется только аргумент записи).
+
+Режим держит от сна **систему**, а не экран: дисплей всё равно гаснет по
+`displaysleep` и блокируется по политике `sysadminctl -screenLock`. На фоновые
+процессы это не влияет — бот, сессии и бэкенд приложения работают с погашенным и
+заблокированным экраном. Экран нужен зажжённым отдельно — это `caffeinate -d`
+или `pmset -a displaysleep 0`, и к этому режиму отношения не имеет.
 
 ## Скилл для Claude Code
 
@@ -105,7 +114,7 @@ assistant/
 │                         confirm, errors
 ├── providers/            base + claude + cerebras + google
 └── tools/                registry, guards, shell, files, sessions, system
-tests/                    386 тестов, stdlib unittest
+tests/                    400 тестов, stdlib unittest
 ```
 
 Слои зависят строго вниз: `handlers → agent → providers/tools → state/history/config`.

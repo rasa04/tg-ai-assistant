@@ -57,6 +57,9 @@ class AIProvider(ABC):
     env_keys: tuple[str, ...] = ()
     # Models to prefer as the default, best first.
     preferred_models: tuple[str, ...] = ()
+    # False for a provider that cannot call the bot's tools, so the system
+    # prompt stops advertising what this turn has no way to run.
+    supports_tools: bool = True
 
     def __init__(self, api_key: str):
         self.api_key = api_key
@@ -81,8 +84,11 @@ class AIProvider(ABC):
 
     @abstractmethod
     async def chat_completion(
-        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None
-    ) -> ChatResult: ...
+        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None,
+        effort: str = "",
+    ) -> ChatResult:
+        """`effort` is the user's thinking-depth pick; providers without the
+        notion ignore it rather than each inventing their own knob."""
 
     async def list_models(self) -> List[str]:
         """Cached model list; the API is only re-queried after the TTL."""

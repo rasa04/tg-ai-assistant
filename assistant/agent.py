@@ -96,7 +96,7 @@ def pending_command(calls: List[dict]) -> str:
 async def run_turn(
     history: List[dict], providers: Dict[str, AIProvider],
     provider_name: str, model: str, user_id: int,
-    chat_id: Optional[int] = None, tainted: bool = False,
+    chat_id: Optional[int] = None, tainted: bool = False, effort: str = "",
 ) -> TurnResult:
     """Drives the conversation until the model answers or the round limit hits.
 
@@ -105,7 +105,8 @@ async def run_turn(
     so a caller that forgets it loses those tools rather than leaks through
     them.
     """
-    tools = tool_schemas() if is_admin(user_id) else None
+    provider = providers[provider_name]
+    tools = tool_schemas() if is_admin(user_id) and provider.supports_tools else None
     ctx = ToolContext(user_id=user_id, chat_id=chat_id, tainted=tainted)
     tokens = 0
 
@@ -113,7 +114,9 @@ async def run_turn(
         prepare_history(history)
         # No fallback to another provider: a silent switch answers as someone
         # else and hides why the chosen one refused.
-        result = await providers[provider_name].chat_completion(history, model, tools)
+        result = await providers[provider_name].chat_completion(
+            history, model, tools, effort=effort
+        )
         tokens += result.tokens
 
         if result.error:
@@ -143,7 +146,7 @@ async def run_turn(
 async def resume_turn(
     history: List[dict], calls: List[dict], approved: bool,
     providers: Dict[str, AIProvider], provider_name: str, model: str, user_id: int,
-    chat_id: Optional[int] = None,
+    chat_id: Optional[int] = None, effort: str = "",
 ) -> TurnResult:
     """Continues a turn that stopped for a confirmation."""
     # One context for the whole resumption, so a tool that taints it during the
@@ -169,5 +172,6 @@ async def resume_turn(
             return TurnResult(confirm=pending_command(remaining), pending=remaining)
 
     return await run_turn(
-        history, providers, provider_name, model, user_id, chat_id, ctx.tainted
+        history, providers, provider_name, model, user_id, chat_id, ctx.tainted,
+        effort=effort,
     )

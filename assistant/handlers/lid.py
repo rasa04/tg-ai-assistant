@@ -1,4 +1,4 @@
-"""Lid-close sleep switch (/lid).
+"""Vampire mode: the mac stops sleeping when the lid closes (/lid).
 
 Closing the lid puts the mac to sleep, and with it the bot, the Wi-Fi and every
 Claude Code session - so the switch that keeps them alive has to be reachable
@@ -58,11 +58,13 @@ async def switch(on: bool) -> str | None:
 
 def screen(on: bool | None) -> tuple[str, InlineKeyboardMarkup]:
     if on is None:
-        text = "🖥 Не удалось прочитать состояние pmset."
+        text = "🧛 Не удалось прочитать состояние pmset."
     elif on:
-        text = "🖥 Крышку можно закрывать — мак не заснёт.\n\nПосле перезагрузки включать заново."
+        text = ("🧛 Вампир включён — крышку можно закрывать, мак не заснёт.\n\n"
+                "Экран при этом гаснет и блокируется, но всё продолжает работать.\n"
+                "После перезагрузки включать заново.")
     else:
-        text = "🖥 Сейчас мак заснёт при закрытии крышки.\n\nВместе с ботом и сессиями."
+        text = "🧛 Вампир выключен — мак заснёт при закрытии крышки, вместе с ботом и сессиями."
     return text, InlineKeyboardMarkup([
         [
             InlineKeyboardButton(f"{'✅ ' if on else ''}Не спать", callback_data='lid:1'),

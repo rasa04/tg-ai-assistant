@@ -88,9 +88,14 @@ def current_choice(context) -> tuple:
     )
 
 
+def current_effort(context) -> str:
+    """Thinking depth this user picked; '' means the provider's own default."""
+    return context.user_data.get('effort') or ''
+
+
 def remember_choice(
     context, provider: Optional[str] = None, model: Optional[str] = None,
-    options: Optional[List[str]] = None,
+    options: Optional[List[str]] = None, effort: Optional[str] = None,
 ) -> None:
     if provider is not None:
         context.user_data['provider'] = provider
@@ -98,6 +103,8 @@ def remember_choice(
         context.user_data['model'] = model
     if options is not None:
         context.user_data['model_options'] = options
+    if effort is not None:
+        context.user_data['effort'] = effort
 
 
 def model_options(context) -> List[str]:

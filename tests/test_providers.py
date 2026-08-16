@@ -20,13 +20,14 @@ class Dummy(AIProvider):
     async def initialize(self): ...
     async def close(self): ...
     async def fetch_models(self): return []
-    async def chat_completion(self, messages, model, tools=None): ...
+    async def chat_completion(self, messages, model, tools=None, effort=""): ...
 
 
 class TestRegistry(unittest.TestCase):
     def test_shipped_providers_are_listed(self):
         self.assertEqual(
-            {cls.name for cls in PROVIDERS}, {"anthropic", "cerebras", "google"}
+            {cls.name for cls in PROVIDERS},
+            {"anthropic", "claude-code", "cerebras", "google"},
         )
 
     def test_key_is_read_from_the_environment(self):

@@ -421,7 +421,7 @@ class TestCancelledTurn(unittest.TestCase):
         left behind passed just as well when nothing was ever parked.
         """
         class Slow(FakeProvider):
-            async def chat_completion(self, messages, model, tools=None):
+            async def chat_completion(self, messages, model, tools=None, effort=""):
                 await asyncio.sleep(10)
                 return ChatResult(text='поздно')
 

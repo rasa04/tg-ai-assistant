@@ -35,7 +35,8 @@ class CerebrasProvider(AIProvider):
         return sorted(model.id for model in response.data)
 
     async def chat_completion(
-        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None
+        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None,
+        effort: str = "",
     ) -> ChatResult:
         try:
             params: Dict[str, Any] = {

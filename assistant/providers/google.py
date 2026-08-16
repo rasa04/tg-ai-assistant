@@ -222,7 +222,8 @@ class GoogleAIProvider(AIProvider):
         return ""
 
     async def chat_completion(
-        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None
+        self, messages: List[dict], model: str, tools: Optional[List[dict]] = None,
+        effort: str = "",
     ) -> ChatResult:
         try:
             system_instruction = next(

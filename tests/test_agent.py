@@ -20,13 +20,15 @@ def call(name: str = "run_shell", arguments: str = '{"command": "pwd"}',
 class FakeProvider:
     """Answers with a scripted queue, remembering how it was asked."""
 
+    supports_tools = True
+
     def __init__(self, name: str, *results: ChatResult, default_model: str = "m"):
         self.name = name
         self.results = list(results)
         self.default_model = default_model
         self.calls: list[tuple] = []
 
-    async def chat_completion(self, messages, model, tools=None):
+    async def chat_completion(self, messages, model, tools=None, effort=""):
         self.calls.append((model, tools))
         return self.results.pop(0) if len(self.results) > 1 else self.results[0]
 
