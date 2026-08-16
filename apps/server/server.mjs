@@ -613,5 +613,8 @@ function wifiName(iface) {
 // `node server/server.mjs` — бэкенд без окна, для отладки.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const s = start();
-  console.log(`http://127.0.0.1:${s.port}  token=${s.token}`);
+  // Ссылка сразу с токеном в хэше: тот же UI, что в окне приложения, открывается
+  // в обычном браузере с devtools. Токен и так печатается строкой ниже.
+  console.log(`UI:    http://127.0.0.1:${s.port}/#t=${encodeURIComponent(s.token)}`);
+  console.log(`token: ${s.token}`);
 }
