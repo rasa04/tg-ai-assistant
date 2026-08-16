@@ -141,4 +141,12 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             commands.stats_text(context), reply_markup=InlineKeyboardMarkup([[BACK]])
         )
 
+    else:
+        # Кнопка из сообщения, которое старше текущей сборки - «Сессии Claude»
+        # висят в чатах до сих пор. Молчаливое нажатие читается как поломка.
+        await query.edit_message_text(
+            "Этой кнопки больше нет. Откройте /menu заново.",
+            reply_markup=InlineKeyboardMarkup([[BACK]]),
+        )
+
     await query.answer()

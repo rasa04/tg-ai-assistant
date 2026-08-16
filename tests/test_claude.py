@@ -11,7 +11,7 @@ from unittest import mock
 import anthropic
 
 from assistant.config import settings
-from assistant.providers.claude import MAX_TOKENS, OAUTH_BETA, AnthropicProvider
+from assistant.providers.claude import MAX_TOKENS, AnthropicProvider
 from assistant.tools import tool_schemas
 from fakes import run
 
@@ -256,17 +256,6 @@ class TestRateLimitWindow(unittest.TestCase):
         self.assertIn("лимит", result.error.lower())
         self.assertEqual(provider.limit_resets_at, 0.0)
 
-    def test_a_bare_429_on_a_subscription_token_names_the_real_cause(self):
-        # /v1/models takes that token, /v1/messages answers 429 with no
-        # retry-after - the quota text would send the user chasing a limit
-        # that never reopens.
-        provider = with_stub(error=rate_limited(None))
-        env = {"ANTHROPIC_AUTH_TOKEN": "sk-ant-oat01-token"}
-        with mock.patch.dict(os.environ, env, clear=True):
-            result = run(provider.chat_completion([], "claude-opus-5"))
-        self.assertIn("ANTHROPIC_API_KEY", result.error)
-        self.assertNotIn("лимит", result.error.lower())
-
     def test_a_stale_window_stops_being_reported(self):
         provider = AnthropicProvider("key")
         provider.limit_resets_at = time.time() - 10
@@ -274,32 +263,24 @@ class TestRateLimitWindow(unittest.TestCase):
 
 
 class TestAuthentication(unittest.TestCase):
+    """Only an API key. A subscription bearer token used to work here, and the
+    consumer terms do not allow a bot to use one - so the slot is gone, and
+    these tests are what keeps it gone."""
+
     def setUp(self):
         for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
             self.addCleanup(os.environ.pop, name, None)
             os.environ.pop(name, None)
 
-    def test_an_api_key_is_preferred_and_sent_as_a_key(self):
+    def test_an_api_key_is_read_from_the_environment(self):
         os.environ["ANTHROPIC_API_KEY"] = "sk-ant-key"
         self.assertEqual(AnthropicProvider.find_api_key(), "sk-ant-key")
-        self.assertFalse(AnthropicProvider.uses_bearer_token())
 
-    def test_a_subscription_token_is_used_as_a_bearer(self):
+    def test_a_subscription_token_is_not_a_credential_here(self):
         os.environ["ANTHROPIC_AUTH_TOKEN"] = "sk-ant-oat01-token"
-        self.assertEqual(AnthropicProvider.find_api_key(), "sk-ant-oat01-token")
-        self.assertTrue(AnthropicProvider.uses_bearer_token())
+        self.assertIsNone(AnthropicProvider.find_api_key())
 
-    def test_the_bearer_path_sends_the_oauth_beta_header(self):
-        os.environ["ANTHROPIC_AUTH_TOKEN"] = "sk-ant-oat01-token"
-        provider = AnthropicProvider("sk-ant-oat01-token")
-        with mock.patch.object(AnthropicProvider, 'fetch_models', return_value=[]), \
-                mock.patch('anthropic.AsyncAnthropic') as client:
-            run(provider.initialize())
-        kwargs = client.call_args.kwargs
-        self.assertEqual(kwargs["auth_token"], "sk-ant-oat01-token")
-        self.assertEqual(kwargs["default_headers"], {"anthropic-beta": OAUTH_BETA})
-
-    def test_the_api_key_path_sends_no_beta_header(self):
+    def test_the_client_is_built_with_a_key_and_no_oauth_header(self):
         os.environ["ANTHROPIC_API_KEY"] = "sk-ant-key"
         provider = AnthropicProvider("sk-ant-key")
         with mock.patch.object(AnthropicProvider, 'fetch_models', return_value=[]), \
@@ -308,7 +289,7 @@ class TestAuthentication(unittest.TestCase):
         self.assertEqual(client.call_args.kwargs["api_key"], "sk-ant-key")
         self.assertNotIn("default_headers", client.call_args.kwargs)
 
-    def test_a_rejected_token_explains_which_variable_to_use(self):
+    def test_a_rejected_key_names_the_variable_to_fix(self):
         error = anthropic.AuthenticationError(
             "bad key",
             response=SimpleNamespace(status_code=401, headers={}, request=None),
@@ -316,7 +297,7 @@ class TestAuthentication(unittest.TestCase):
         )
         provider = with_stub(error=error)
         result = run(provider.chat_completion([], "claude-opus-5"))
-        self.assertIn("ANTHROPIC_AUTH_TOKEN", result.error)
+        self.assertIn("ANTHROPIC_API_KEY", result.error)
 
 
 class TestModelListing(unittest.TestCase):

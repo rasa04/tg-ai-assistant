@@ -42,7 +42,7 @@ async def build_providers() -> Dict[str, AIProvider]:
     if not ready:
         raise RuntimeError(
             'No AI provider could be initialized - set ANTHROPIC_API_KEY, '
-            'ANTHROPIC_AUTH_TOKEN, CEREBRAS_API_KEY or GOOGLE_AI_API_KEY '
+            'CEREBRAS_API_KEY or GOOGLE_AI_API_KEY '
             '(see .env.dist)'
         )
     return ready

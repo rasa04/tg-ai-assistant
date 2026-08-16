@@ -8,24 +8,17 @@ Two things make this more than a thin adapter:
 * Claude's own turns are replayed verbatim. On current models thinking is on
   by default, and thinking blocks must come back unchanged on the same model.
 
-Two ways to authenticate, and the difference matters:
-
-* `ANTHROPIC_API_KEY` - a key from console.anthropic.com, sent as `x-api-key`.
-  Billed per token against that account.
-* `ANTHROPIC_AUTH_TOKEN` - any bearer token, sent as `Authorization: Bearer`
-  plus the `oauth-2025-04-20` beta header. This is the slot for a subscription
-  token (`claude setup-token` / `ant auth login`), whose quota is the
-  subscription's own rolling window rather than per-token billing. Anthropic
-  documents that path for Claude Code and the Agent SDK, not for arbitrary
-  clients - and refuses one here with a bare 429 (no retry-after, `"message":
-  "Error"`), even though `/v1/models` accepts the same token. `chat_completion`
-  tells those two 429s apart so the chat gets the real reason.
+Authentication is `ANTHROPIC_API_KEY` and nothing else - a key from
+console.anthropic.com, billed per token. A subscription bearer token
+(`claude setup-token`) used to be accepted here too; it is gone on purpose.
+The consumer terms allow the subscription "via an Anthropic API Key or where
+we otherwise explicitly permit it", not through a bot - and the API refused
+one anyway, with a bare 429 that `/v1/models` did not give.
 """
 import asyncio
 import base64
 import json
 import logging
-import os
 import time
 from typing import Any, Dict, List, Optional
 
@@ -46,12 +39,11 @@ MAX_TOKENS = 16_000
 # is applied (`output_config`); the menu imports it to draw its buttons.
 EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 
-OAUTH_BETA = "oauth-2025-04-20"
 
 
 class AnthropicProvider(AIProvider):
     name = "anthropic"
-    env_keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+    env_keys = ("ANTHROPIC_API_KEY",)
     preferred_models = (
         "claude-opus-5",
         "claude-sonnet-5",
@@ -62,26 +54,13 @@ class AnthropicProvider(AIProvider):
     def __init__(self, api_key: str):
         super().__init__(api_key)
         self.client: Optional[anthropic.AsyncAnthropic] = None
-        # When the subscription/API window is exhausted, when it reopens.
+        # When the API window is exhausted, when it reopens.
         self.limit_resets_at: float = 0.0
 
-    @classmethod
-    def uses_bearer_token(cls) -> bool:
-        """True when the key came from ANTHROPIC_AUTH_TOKEN rather than an API key."""
-        return not os.getenv("ANTHROPIC_API_KEY") and bool(os.getenv("ANTHROPIC_AUTH_TOKEN"))
-
     async def initialize(self) -> None:
-        if self.uses_bearer_token():
-            self.client = anthropic.AsyncAnthropic(
-                auth_token=self.api_key,
-                default_headers={"anthropic-beta": OAUTH_BETA},
-                timeout=settings.provider_timeout,
-            )
-            logger.info('Anthropic: using a bearer token (subscription auth)')
-        else:
-            self.client = anthropic.AsyncAnthropic(
-                api_key=self.api_key, timeout=settings.provider_timeout
-            )
+        self.client = anthropic.AsyncAnthropic(
+            api_key=self.api_key, timeout=settings.provider_timeout
+        )
         await self.resolve_default_model()
 
     async def close(self) -> None:
@@ -285,14 +264,6 @@ class AnthropicProvider(AIProvider):
         except anthropic.RateLimitError as exc:
             self.note_rate_limit(exc)
             logger.warning('Anthropic rate limited: %s', exc)
-            # A real quota 429 carries retry-after. A subscription token gets a
-            # bare one instead: /v1/models answers it, /v1/messages does not.
-            if self.uses_bearer_token() and not self.limit_resets_at:
-                return ChatResult(
-                    error="Claude: токен подписки этот API не обслуживает — он "
-                          "работает только в Claude Code. Нужен ключ с "
-                          "console.anthropic.com в ANTHROPIC_API_KEY."
-                )
             return ChatResult(
                 error=f"Claude: лимит запросов исчерпан.{self.limit_hint()}"
             )
@@ -308,8 +279,8 @@ class AnthropicProvider(AIProvider):
         except anthropic.AuthenticationError as exc:
             logger.error('Anthropic rejected the credentials: %s', exc)
             return ChatResult(
-                error="Claude: токен отклонён. Ключ из console.anthropic.com кладётся "
-                      "в ANTHROPIC_API_KEY, токен подписки — в ANTHROPIC_AUTH_TOKEN."
+                error="Claude: ключ отклонён. Нужен ключ с console.anthropic.com "
+                      "в ANTHROPIC_API_KEY."
             )
         except Exception as exc:
             logger.error('Anthropic failed: %s: %s', type(exc).__name__, exc)

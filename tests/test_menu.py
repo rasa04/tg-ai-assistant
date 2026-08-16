@@ -66,6 +66,13 @@ class TestTapsAreCheckedToo(MenuTestCase):
 
 
 class TestScreens(MenuTestCase):
+    def test_a_button_from_an_older_build_says_so(self):
+        # Кнопка «Сессии Claude» висит в старых сообщениях; молчание в ответ
+        # читается как поломка бота.
+        query = self.tap('menu:sessions')
+        self.assertIn('больше нет', query.edited[-1])
+        self.assertIn('menu:main', targets(query.markups[-1]))
+
     def test_reset_actually_forgets(self):
         state.get_history(self.context, OWNER).append({"role": "user", "content": "привет"})
         self.tap('menu:reset')
