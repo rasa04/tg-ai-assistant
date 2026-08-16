@@ -180,6 +180,45 @@ function newToken() {
 
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest();
 
+// ─── сон по закрытию крышки ─────────────────────────────────────────────────
+
+// Пишется как `disablesleep`, читается обратно как `SleepDisabled`, а когда
+// выключено — строки нет вовсе.
+const SLEEP_DISABLED = /SleepDisabled\s+(\d)/;
+
+function pmset(args, timeout = 10_000) {
+  return new Promise((resolve) => {
+    execFile('/usr/bin/pmset', args, { timeout }, (err, stdout, stderr) =>
+      resolve({ err, stdout: stdout || '', stderr: stderr || '' }),
+    );
+  });
+}
+
+// null = прочитать не удалось. Не false: «заснёт» для сломанного pmset — это
+// приглашение закрыть крышку и потерять всё, что на маке работает.
+async function lidState() {
+  const { err, stdout } = await pmset(['-g']);
+  if (err) return null;
+  const m = SLEEP_DISABLED.exec(stdout);
+  return Boolean(m && m[1] === '1');
+}
+
+async function lidSet(on) {
+  // sudo -n: правило /etc/sudoers.d/pmset разрешает ровно эти два аргумента без
+  // пароля. Спросить пароль тут некому — процесс фоновый.
+  const { err, stderr } = await new Promise((resolve) => {
+    execFile('/usr/bin/sudo', ['-n', '/usr/bin/pmset', '-a', 'disablesleep', on ? '1' : '0'],
+      { timeout: 15_000 }, (e, o, s) => resolve({ err: e, stderr: s || '' }));
+  });
+  if (!err) return;
+  throw new HttpError(
+    stderr.includes('password is required') ? 501 : 500,
+    stderr.includes('password is required')
+      ? 'Нужно разовое правило sudo — см. README, «Чтобы мак не заснул с закрытой крышкой»'
+      : `pmset: ${stderr.trim().slice(0, 200)}`,
+  );
+}
+
 // ─── claude CLI ─────────────────────────────────────────────────────────────
 
 function claude(argv, timeout) {
@@ -418,6 +457,20 @@ export function start({ port = PORT } = {}) {
       const offset = sizeOf(transcriptOf(session));
       const { msgId, cost } = await serialize(() => relay(session, text));
       return send(req, res, 200, { msgId, offset, cost });
+    }
+
+    // Сон по крышке — единственная привилегированная ручка, открытая телефону:
+    // включать режим надо ПЕРЕД тем, как закрыть крышку, а мак в этот момент
+    // уже под мышкой. Доступ она не расширяет — sudoers разрешает pmset ровно
+    // два аргумента, и оба здесь.
+    if (req.method === 'GET' && url.pathname === '/api/lid') {
+      return send(req, res, 200, { on: await lidState() });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/lid') {
+      const { on } = await readBody(req);
+      await lidSet(Boolean(on));
+      return send(req, res, 200, { on: await lidState() });
     }
 
     // Управление слушателем — только с самого мака. Утёкший токен не должен

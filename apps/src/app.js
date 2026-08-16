@@ -109,6 +109,7 @@ async function listScreen() {
   backEl.hidden = true;
   const list = el('div');
   if (desktop) view.append(await pairingPanel());
+  view.append(await lidPanel());
   view.append(list);
 
   while (gen === my) {
@@ -139,6 +140,37 @@ function sessionRow(session) {
   row.append(meta);
   row.onclick = () => chatScreen(session);
   return row;
+}
+
+// Тумблер и на маке, и на телефоне: включать надо перед тем, как закрыть крышку,
+// а мак в этот момент уже закрывают — то есть с телефона это нужнее.
+async function lidPanel() {
+  const panel = el('div', 'panel');
+  const draw = (on) => {
+    panel.replaceChildren();
+    panel.append(el('div', null,
+      on === null ? 'Сон по крышке: состояние не читается'
+        : on ? 'Крышку можно закрывать — мак не заснёт'
+          : 'Мак заснёт при закрытии крышки'));
+    const toggle = el('button', null, on ? 'Дать заснуть' : 'Не спать с закрытой крышкой');
+    toggle.onclick = async () => {
+      toggle.disabled = true;
+      try {
+        draw((await api('/api/lid', { on: !on })).on);
+      } catch (err) {
+        panel.append(el('p', 'err', String(err.message)));
+        toggle.disabled = false;
+      }
+    };
+    panel.append(toggle);
+    if (on) panel.append(el('div', 'meta', 'После перезагрузки мака включать заново.'));
+  };
+  try {
+    draw((await api('/api/lid')).on);
+  } catch (err) {
+    panel.append(el('p', 'err', String(err.message)));
+  }
+  return panel;
 }
 
 async function pairingPanel() {
