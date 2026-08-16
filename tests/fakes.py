@@ -53,9 +53,11 @@ class FakeMessage:
         self.replies: list[str] = []
         self.markup_cleared = False
         self.edits: list[str] = []
+        self.markups: list = []  # клавиатура каждого ответа, по индексу replies
 
     async def reply_text(self, text, **kwargs):
         self.replies.append(text)
+        self.markups.append(kwargs.get('reply_markup'))
         return self
 
 
@@ -78,6 +80,7 @@ class FakeQuery:
         self.message = message or FakeMessage()
         self.answers: list = []
         self.edited: list[str] = []
+        self.markups: list = []  # клавиатура каждой правки, по индексу edited
         self.markup_removed = False
 
     async def answer(self, text=None, show_alert=False):
@@ -85,6 +88,7 @@ class FakeQuery:
 
     async def edit_message_text(self, text, **kwargs):
         self.edited.append(text)
+        self.markups.append(kwargs.get('reply_markup'))
 
     async def edit_message_reply_markup(self, reply_markup=None):
         self.markup_removed = reply_markup is None

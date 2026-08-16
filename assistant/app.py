@@ -12,7 +12,7 @@ from telegram.ext import (
 )
 
 from .config import PROJECT_ROOT, settings
-from .handlers import commands, confirm, errors, lid, messages, models
+from .handlers import commands, confirm, errors, lid, menu, messages, models
 from .logging_setup import setup_logging
 from .providers import build_providers
 
@@ -71,6 +71,7 @@ def build_application():
     app.add_handler(CommandHandler('cancel', commands.cancel))
     app.add_handler(CommandHandler('stats', commands.stats))
     app.add_handler(CommandHandler('reload', commands.reload))
+    app.add_handler(CommandHandler('menu', menu.show_menu))
     app.add_handler(CommandHandler('model', models.show_model_menu))
     app.add_handler(CommandHandler('lid', lid.show_lid_menu))
 
@@ -82,6 +83,9 @@ def build_application():
     ))
     app.add_handler(CallbackQueryHandler(
         lid.lid_callback, pattern=lid.CALLBACK_PATTERN
+    ))
+    app.add_handler(CallbackQueryHandler(
+        menu.menu_callback, pattern=menu.CALLBACK_PATTERN
     ))
 
     # UpdateType.MESSAGE excludes edits and channel posts, which have no

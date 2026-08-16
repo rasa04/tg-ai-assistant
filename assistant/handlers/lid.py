@@ -63,10 +63,15 @@ def screen(on: bool | None) -> tuple[str, InlineKeyboardMarkup]:
         text = "🖥 Крышку можно закрывать — мак не заснёт.\n\nПосле перезагрузки включать заново."
     else:
         text = "🖥 Сейчас мак заснёт при закрытии крышки.\n\nВместе с ботом и сессиями."
-    return text, InlineKeyboardMarkup([[
-        InlineKeyboardButton(f"{'✅ ' if on else ''}Не спать", callback_data='lid:1'),
-        InlineKeyboardButton(f"{'✅ ' if on is False else ''}Спать", callback_data='lid:0'),
-    ]])
+    return text, InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton(f"{'✅ ' if on else ''}Не спать", callback_data='lid:1'),
+            InlineKeyboardButton(f"{'✅ ' if on is False else ''}Спать", callback_data='lid:0'),
+        ],
+        # Литерал, а не импорт menu: экран крышки открывают и из меню, и командой,
+        # а взаимный импорт двух хендлеров стоит дороже одной строки.
+        [InlineKeyboardButton('🔙 Меню', callback_data='menu:main')],
+    ])
 
 
 def owner(update: Update) -> bool:

@@ -8,11 +8,14 @@ from telegram.ext import ContextTypes
 from .. import state
 from ..access import chat_cache, is_admin, rate_limit_buckets
 from ..config import settings
+from ..tools.guards import is_owner
+from . import menu
 
 logger = logging.getLogger(__name__)
 
 BOT_COMMANDS = [
     ('start', 'Информация о боте'),
+    ('menu', 'Меню с кнопками'),
     ('model', 'Выбрать провайдера и модель'),
     ('reset', 'Очистить историю диалога'),
     ('cancel', 'Прервать текущий запрос'),
@@ -40,10 +43,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"Привет! Я AI-ассистент. Провайдеры: {providers}.\n"
         f"Ваша модель: {state.current_choice(context)[1]}\n\n"
         "Понимаю текст, голосовые и фото.\n"
-        "В группах отвечаю только при упоминании или реплае.\n"
-        "/model — выбрать провайдера и модель\n"
-        "/reset — очистить историю диалога\n"
-        "/stats — статистика"
+        "В группах отвечаю только при упоминании или реплае.\n\n"
+        "Всё остальное — кнопками ниже, команды никуда не делись.",
+        reply_markup=menu.main_keyboard(is_owner(menu.context_of(update))),
     )
 
 
@@ -68,29 +70,32 @@ def limits_line(context) -> str:
     return f"• Лимит исчерпан: {', '.join(waiting)}\n" if waiting else ""
 
 
-async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+def cancel_turn(context, chat_id: int, user_id: int) -> str:
     """Interrupts a turn in flight - a model call can take a minute and a half."""
-    user_id = update.effective_user.id
     state.take_pending(context, user_id)
-    task = state.take_task(context, update.effective_chat.id, user_id)
+    task = state.take_task(context, chat_id, user_id)
 
     if task is None or task.done():
-        await update.message.reply_text('Нечего прерывать.')
-        return
+        return 'Нечего прерывать.'
 
     task.cancel()
     logger.info('User %s cancelled their turn', user_id)
-    await update.message.reply_text('Прервано.')
+    return 'Прервано.'
 
 
-async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not is_admin(update.effective_user.id):
-        return
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(
+        cancel_turn(context, update.effective_chat.id, update.effective_user.id)
+    )
+
+
+def stats_text(context) -> str:
+    """Shared with the menu button, which edits a message instead of sending one."""
     allowed, denied = chat_cache.stats()
     histories = context.chat_data.get('histories', {})
     in_window = sum(len(bucket.timestamps) for bucket in rate_limit_buckets.values())
     provider_name, model = state.current_choice(context)
-    await update.message.reply_text(
+    return (
         f"📊 Статистика\n"
         f"• Провайдер: {provider_name}\n"
         f"• Модель: {model}\n"
@@ -104,6 +109,12 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"• Rate limit: {settings.max_requests_per_window} "
         f"запросов / {settings.rate_limit_window}с"
     )
+
+
+async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update.effective_user.id):
+        return
+    await update.message.reply_text(stats_text(context))
 
 
 async def reload(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

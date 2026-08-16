@@ -23,13 +23,15 @@ def header(provider: str, model: str) -> str:
 
 
 def provider_keyboard(providers: Dict[str, AIProvider], current: str) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
+    rows = [
         [InlineKeyboardButton(
             f"{'✅ ' if name == current else ''}{name}",
             callback_data=f"set_provider:{name}",
         )]
         for name in providers
-    ])
+    ]
+    rows.append([InlineKeyboardButton('🔙 Меню', callback_data='menu:main')])
+    return InlineKeyboardMarkup(rows)
 
 
 def model_keyboard(models: List[str], current: str) -> InlineKeyboardMarkup:
