@@ -1,0 +1,11 @@
+{
+  "appId": "app.claude.sessions",
+  "appName": "Claude Sessions",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "http"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

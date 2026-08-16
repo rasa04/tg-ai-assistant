@@ -1,0 +1,59 @@
+{
+  "name": "claude-sessions",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Сессии Claude Code с мака и с телефона",
+  "author": "ahuzhamberdiev",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build": "vite build",
+    "test": "node server/test-server.mjs",
+    "server": "node server/server.mjs",
+    "desktop:run": "npm run build && electron .",
+    "desktop:package": "npm run build && electron-builder --mac dmg zip --publish never",
+    "android:sync": "npm run build && cap sync android",
+    "android:build": "bash scripts/build-android.sh"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.8",
+    "@capacitor/core": "^7.6.8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.8",
+    "electron": "43.2.0",
+    "electron-builder": "26.15.3",
+    "vite": "^6.4.3"
+  },
+  "build": {
+    "appId": "app.claude.sessions.desktop",
+    "productName": "Claude Sessions",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "identity": null,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "dmg": {
+      "sign": false
+    },
+    "artifactName": "${productName}-${version}-${arch}.${ext}"
+  }
+}
