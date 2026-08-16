@@ -8,9 +8,7 @@ import json
 import unittest
 from unittest import mock
 
-from assistant.providers.claude_cli import (
-    ClaudeCodeProvider, DISALLOWED, WORKDIR, flatten,
-)
+from assistant.providers.claude_cli import ClaudeCodeProvider, WORKDIR, flatten
 from fakes import run
 
 HISTORY = [
@@ -65,19 +63,19 @@ class CliTestCase(unittest.TestCase):
         return self.argv[self.argv.index(name) + 1]
 
 
-class TestTheMachineStaysOutOfReach(CliTestCase):
-    """`claude -p` runs Bash without asking, and its permissions come from the
-    user's own settings - neither of which the bot's guards can see."""
+class TestTheCliIsItself(CliTestCase):
+    """Tools stay on, guarded by Claude Code's own classifier - the owner's
+    call. What the tests hold is that the wiring for it does not rot."""
 
-    def test_every_cli_tool_is_denied(self):
+    def test_the_classifier_decides_rather_than_a_prompt_nobody_answers(self):
+        # Без режима print-вызов возвращает «команда требует вашего одобрения»
+        # и не делает работу: подтверждать в неинтерактивном запуске некому.
         self.ask()
-        for tool in DISALLOWED:
-            self.assertIn(tool, self.argv, f"{tool} остался доступен")
+        self.assertEqual(self.flag('--permission-mode'), 'auto')
 
-    def test_user_settings_are_not_loaded(self):
+    def test_tools_are_not_taken_away(self):
         self.ask()
-        self.assertEqual(self.flag('--setting-sources'), '',
-                         "разрешения пользователя решали бы, что CLI можно на машине")
+        self.assertNotIn('--disallowedTools', self.argv)
 
     def test_the_bot_api_key_is_kept_out_of_the_child(self):
         # С ANTHROPIC_* дочерний CLI возьмёт ключ вместо подписки - ровно то,
@@ -89,11 +87,12 @@ class TestTheMachineStaysOutOfReach(CliTestCase):
 
 
 class TestArgv(CliTestCase):
-    def test_the_cli_runs_outside_the_bot_directory(self):
-        # Каталог бота стоит вдвое дороже на каждый вызов и кладёт исходники
-        # бота в поле зрения CLI.
+    def test_the_cli_works_from_home_not_from_the_bot_directory(self):
+        # Инструментам нужны файлы пользователя, а не исходники бота; каталог
+        # проекта вдобавок удваивал время каждого вызова.
         self.ask()
         self.assertEqual(self.cwd, WORKDIR)
+        self.assertNotIn('assistant', self.cwd)
 
     def test_the_model_and_effort_reach_the_cli(self):
         self.ask(effort='xhigh')
