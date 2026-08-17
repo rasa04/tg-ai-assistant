@@ -10,13 +10,14 @@ chat does not fill up with dead menus. Every screen carries a way back.
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from .. import state
 from ..access import is_admin
 from ..tools.guards import is_owner
 from ..tools.registry import ToolContext
-from . import commands, lid, models
+from . import commands, lid, models, pult
 from ..providers.claude import EFFORTS
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,10 @@ def main_keyboard(owner: bool) -> InlineKeyboardMarkup:
         InlineKeyboardButton('🎚 Усилие', callback_data='menu:effort'),
     ]]
     if owner:
-        rows.append([InlineKeyboardButton('🧛 Вампир', callback_data='menu:lid')])
+        rows.append([
+            InlineKeyboardButton('🎛 Пульт', callback_data='menu:pult'),
+            InlineKeyboardButton('🧛 Вампир', callback_data='menu:lid'),
+        ])
     rows.append([
         InlineKeyboardButton('🧹 Очистить историю', callback_data='menu:reset'),
         InlineKeyboardButton('⏹ Прервать', callback_data='menu:cancel'),
@@ -103,7 +107,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             reply_markup=models.provider_keyboard(context.bot_data['providers'], provider_name),
         )
 
-    elif action == 'lid' and not owner:
+    elif action in ('lid', 'pult') and not owner:
         # Этой кнопки у не-владельца нет, значит это старое сообщение или
         # чужой чат: отказ, а не «кнопка не работает».
         await query.answer("❌ Только владельцу, в личном чате", show_alert=True)
@@ -112,6 +116,12 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     elif action == 'lid':
         text, keyboard = lid.screen(await lid.current())
         await query.edit_message_text(text, reply_markup=keyboard)
+
+    elif action == 'pult':
+        snap = await pult.snapshot()
+        await query.edit_message_text(
+            pult.text(snap), reply_markup=pult.keyboard(snap), parse_mode=ParseMode.HTML
+        )
 
     elif action == 'reset':
         state.forget(context, ctx.user_id)
