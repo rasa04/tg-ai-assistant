@@ -17,7 +17,7 @@ from .. import state
 from ..access import is_admin
 from ..tools.guards import is_owner
 from ..tools.registry import ToolContext
-from . import commands, lid, models, pult
+from . import commands, models, pult
 from ..providers.claude import EFFORTS
 
 logger = logging.getLogger(__name__)
@@ -40,10 +40,7 @@ def main_keyboard(owner: bool) -> InlineKeyboardMarkup:
         InlineKeyboardButton('🎚 Усилие', callback_data='menu:effort'),
     ]]
     if owner:
-        rows.append([
-            InlineKeyboardButton('🎛 Пульт', callback_data='menu:pult'),
-            InlineKeyboardButton('🧛 Вампир', callback_data='menu:lid'),
-        ])
+        rows.append([InlineKeyboardButton('🎛 Пульт', callback_data='menu:pult')])
     rows.append([
         InlineKeyboardButton('🧹 Очистить историю', callback_data='menu:reset'),
         InlineKeyboardButton('⏹ Прервать', callback_data='menu:cancel'),
@@ -107,15 +104,12 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             reply_markup=models.provider_keyboard(context.bot_data['providers'], provider_name),
         )
 
-    elif action in ('lid', 'pult') and not owner:
+    elif action == 'pult' and not owner:
         # Этой кнопки у не-владельца нет, значит это старое сообщение или
         # чужой чат: отказ, а не «кнопка не работает».
         await query.answer("❌ Только владельцу, в личном чате", show_alert=True)
         return
 
-    elif action == 'lid':
-        text, keyboard = lid.screen(await lid.current())
-        await query.edit_message_text(text, reply_markup=keyboard)
 
     elif action == 'pult':
         snap = await pult.snapshot()

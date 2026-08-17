@@ -104,9 +104,9 @@ sudo chmod 440 /etc/sudoers.d/pmset
 sudo visudo -c -f /etc/sudoers.d/pmset      # ждём "parsed OK"
 ```
 
-Дальше — кнопка «🧛 Вампир» в `/menu` (или команда `/lid`): показывает состояние
-и переключает двумя кнопками.
-Только владельцу и только в личке (`is_owner`): это меняет поведение хоста. Настройка не переживает перезагрузку.
+Дальше — кнопка в пульте: он показывает состояние и переключает его там же, рядом
+с зарядом, который этот режим и тратит. Только владельцу и только в личке
+(`is_owner`): это меняет поведение хоста. Настройка не переживает перезагрузку.
 
 Проверка состояния — `pmset -g | grep -i SleepDisabled`: включено, если печатает
 `SleepDisabled 1`, и пусто, когда выключено (строки в выводе просто нет — по имени
@@ -155,11 +155,11 @@ assistant/
 ├── prompts.py            системный промпт
 ├── formatting.py         Markdown/HTML → Telegram, нарезка, отправка
 ├── agent.py              цикл модель → инструменты → модель (без Telegram)
-├── handlers/             turn, menu, commands, models, lid, messages, media,
-│                         confirm, errors
+├── handlers/             turn, menu, pult, commands, models, lid, messages,
+│                         media, confirm, errors
 ├── providers/            base + claude + cerebras + google
 └── tools/                registry, guards, shell, files, system
-tests/                    356 тестов, stdlib unittest
+tests/                    367 тестов, stdlib unittest
 ```
 
 Слои зависят строго вниз: `handlers → agent → providers/tools → state/history/config`.

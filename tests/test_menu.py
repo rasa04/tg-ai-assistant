@@ -38,31 +38,31 @@ class MenuTestCase(unittest.TestCase):
 
 
 class TestWhoSeesWhat(MenuTestCase):
-    def test_the_owner_gets_the_lid_button(self):
+    def test_the_owner_gets_the_pult_button(self):
         markup = self.open_menu().markups[0]
-        self.assertIn('menu:lid', targets(markup))
+        self.assertIn('menu:pult', targets(markup))
 
     def test_the_second_account_is_not_offered_it(self):
         markup = self.open_menu(user_id=SECOND_ACCOUNT, chat_id=SECOND_ACCOUNT).markups[0]
-        self.assertNotIn('menu:lid', targets(markup))
+        self.assertNotIn('menu:pult', targets(markup))
         self.assertIn('menu:model', targets(markup), "остальное должно остаться")
 
     def test_the_owner_in_a_group_is_offered_neither(self):
         markup = self.open_menu(chat_id=GROUP).markups[0]
-        self.assertNotIn('menu:lid', targets(markup))
+        self.assertNotIn('menu:pult', targets(markup))
 
 
 class TestTapsAreCheckedToo(MenuTestCase):
     """A keyboard the tapper never saw is one edit away: old message, other chat."""
 
-    def test_a_lid_tap_from_the_second_account_is_refused(self):
-        query = self.tap('menu:lid', user_id=SECOND_ACCOUNT, chat_id=SECOND_ACCOUNT)
+    def test_a_pult_tap_from_the_second_account_is_refused(self):
+        query = self.tap('menu:pult', user_id=SECOND_ACCOUNT, chat_id=SECOND_ACCOUNT)
         self.assertIn("владельцу", query.answers[0])
 
-    def test_a_lid_tap_from_a_group_is_refused(self):
-        with mock.patch.object(menu.lid, 'current') as current:
-            self.tap('menu:lid', chat_id=GROUP)
-        current.assert_not_called()
+    def test_a_pult_tap_from_a_group_is_refused(self):
+        with mock.patch.object(menu.pult, 'snapshot') as snapshot:
+            self.tap('menu:pult', chat_id=GROUP)
+        snapshot.assert_not_called()
 
 
 class TestScreens(MenuTestCase):
