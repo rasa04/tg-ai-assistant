@@ -68,6 +68,19 @@ class TestMediaToMessage(unittest.TestCase):
         self.assertEqual(run(message, {'google': google}), "[голосовое] вот расшифровка")
         self.assertEqual(google.seen[0][:2], (b'ogg-bytes', 'audio/ogg'))
 
+    def test_the_transcript_is_shown_before_the_answer(self):
+        # Распозналось не то - это должно быть видно сразу, а не по странной
+        # реакции бота на несказанное.
+        message = FakeMessage(voice=FakeSource(b'ogg-bytes', mime_type='audio/ogg'))
+        run(message, {'google': FakeGoogle("включи музыку")})
+        self.assertEqual(message.replies, ["🎤 включи музыку"])
+
+    def test_a_photo_is_not_echoed_back(self):
+        # У фото описание - служебное, показывать его человеку незачем.
+        message = FakeMessage(photo=[FakeSource(b'jpeg')])
+        run(message, {'google': FakeGoogle("на картинке кот")})
+        self.assertEqual(message.replies, [])
+
     def test_photo_caption_is_kept_as_the_question(self):
         message = FakeMessage(photo=[FakeSource(b'small'), FakeSource(b'largest')],
                               caption="что тут не так?")

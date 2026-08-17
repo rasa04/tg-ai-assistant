@@ -70,6 +70,10 @@ async def media_to_message(message, providers: dict) -> Optional[dict]:
         return None
 
     logger.info('Read %s: %d bytes -> %d chars', label, len(data), len(described))
+    if voice:
+        # Расшифровку видно до ответа: если распозналось не то, это должно быть
+        # понятно сразу, а не по странной реакции на несказанное.
+        await message.reply_text(f"🎤 {described}")
     caption = (message.caption or '').strip()
     turn: dict = {
         "role": "user",

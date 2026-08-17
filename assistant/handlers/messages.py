@@ -7,6 +7,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from .. import state
+from . import commands
 from ..access import chat_is_allowed, prune_rate_limits, rate_limit_buckets
 from ..config import settings
 from ..formatting import TypingAction
@@ -75,6 +76,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     if await handle_text_confirmation(update, context, user_id):
         return
+
+    # Новое сообщение отменяет предыдущий ход, а не встаёт за ним в очередь:
+    # уточняют обычно потому, что бот пошёл не туда, и ждать чужой ответ по
+    # полторы минуты незачем. Ниже подтверждения - «да» не должно ничего рвать.
+    if commands.cancel_turn(context, chat_id, user_id) == commands.CANCELLED:
+        await message.reply_text('⏹ Прервал предыдущий запрос.')
 
     if not rate_limit_buckets[user_id].allow():
         logger.warning('Rate limit exceeded for user %s', user_id)

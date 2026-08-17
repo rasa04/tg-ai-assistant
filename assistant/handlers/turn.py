@@ -85,6 +85,11 @@ async def take_turn(message, context, turn: dict, user_id: int) -> None:
             history[0] = system
         else:
             history.insert(0, system)
+        # Куда откатить историю, если ход прервут: со следующего сообщения это
+        # штатный путь, а не аварийный. Оборванный ход оставляет вопрос без
+        # ответа, а успевший позвать инструмент - ещё и tool_call без
+        # результата, на котором следующий запрос отвергается целиком.
+        mark = len(history)
         history.append(turn)
 
         state.park_task(context, message.chat_id, user_id, asyncio.current_task())
@@ -94,6 +99,9 @@ async def take_turn(message, context, turn: dict, user_id: int) -> None:
                 message.chat_id, effort=state.current_effort(context),
             )
             await deliver(message, context, user_id, result)
+        except asyncio.CancelledError:
+            del history[mark:]
+            raise
         finally:
             state.take_task(context, message.chat_id, user_id)
 

@@ -1,5 +1,6 @@
 """The Telegram-facing layer: message flow, commands, menus, confirmation."""
 import asyncio
+import contextlib
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -441,42 +442,65 @@ class TestProviderErrorInFlow(FlowTestCase):
 class TestTurnLock(FlowTestCase):
     """The lock's whole job: one dialogue answers one turn at a time."""
 
-    def test_a_second_message_waits_instead_of_interleaving(self):
-        overlapped = []
-
+    def test_a_second_message_interrupts_the_first(self):
+        """Уточняют обычно потому, что бот пошёл не туда - ждать полторы минуты
+        чужой ответ незачем."""
         class SlowProvider(FakeProvider):
-            def __init__(self):
-                super().__init__(ChatResult(text='ответ'))
-                self.inside = 0
-
             async def chat_completion(self, messages, model, tools=None, effort=""):
-                self.inside += 1
-                overlapped.append(self.inside)
-                # Long enough for the second turn to barge in if it can.
                 await asyncio.sleep(0.05)
-                self.inside -= 1
-                # Whoever answers second must see the first exchange already
-                # recorded - that is what "no interleaving" means for history.
-                self.seen_roles = [m["role"] for m in messages]
-                return self.results[0]
+                return ChatResult(text='ответ')
 
-        provider = SlowProvider()
-        context = FakeContext(providers={'fake': provider})
-        msgs = [FakeMessage("первый", date=NOW()), FakeMessage("второй", date=NOW())]
+        context = FakeContext(providers={'fake': SlowProvider()})
+        first = FakeMessage("первый", date=NOW())
+        second = FakeMessage("второй", date=NOW())
 
         async def both():
             with authorized(1):
-                await asyncio.gather(*(
-                    messages.handle_message(FakeUpdate(m), context) for m in msgs
-                ))
+                started = asyncio.create_task(
+                    messages.handle_message(FakeUpdate(first), context)
+                )
+                await asyncio.sleep(0.01)  # дать первому дойти до провайдера
+                await messages.handle_message(FakeUpdate(second), context)
+                with contextlib.suppress(asyncio.CancelledError):
+                    await started
 
         asyncio.run(both())
 
-        self.assertEqual(max(overlapped), 1, "two turns ran at once")
+        self.assertEqual(first.replies, [], "прерванный ход всё-таки ответил")
+        self.assertIn('⏹ Прервал предыдущий запрос.', second.replies)
+        self.assertIn('ответ', second.replies)
+
+    def test_the_interrupted_turn_leaves_no_half_exchange_behind(self):
+        """Оборванный ход уносит с собой свой вопрос.
+
+        Иначе в истории остаётся user без ответа, а если ход успел позвать
+        инструмент - ещё и tool_call без результата, на котором провайдеры
+        отвергают следующий запрос целиком.
+        """
+        class SlowProvider(FakeProvider):
+            async def chat_completion(self, messages, model, tools=None, effort=""):
+                await asyncio.sleep(0.05)
+                return self.results[0]
+
+        context = FakeContext(providers={'fake': SlowProvider()})
+
+        async def both():
+            with authorized(1):
+                started = asyncio.create_task(messages.handle_message(
+                    FakeUpdate(FakeMessage("первый", date=NOW())), context
+                ))
+                await asyncio.sleep(0.01)
+                await messages.handle_message(
+                    FakeUpdate(FakeMessage("второй", date=NOW())), context
+                )
+                with contextlib.suppress(asyncio.CancelledError):
+                    await started
+
+        asyncio.run(both())
+
         history = context.chat_data['histories'][1]
-        # system + (user, assistant) twice, in order, nothing spliced.
-        self.assertEqual([m["role"] for m in history],
-                         ["system", "user", "assistant", "user", "assistant"])
+        self.assertEqual([m["role"] for m in history], ["system", "user", "assistant"])
+        self.assertEqual(history[1]["content"], "второй", "прерванный вопрос остался")
 
     def test_each_dialogue_gets_its_own_lock(self):
         context = FakeContext()
@@ -485,13 +509,10 @@ class TestTurnLock(FlowTestCase):
         self.assertIsNot(state.turn_lock(context, 2, 1), first)
         self.assertIsNot(state.turn_lock(context, 1, 2), first)
 
-    def test_a_newer_message_clears_the_confirmation_an_older_turn_parks(self):
-        """The clear has to happen under the lock, like the parking does.
-
-        Outside it, a message arriving mid-turn cleared a pending that had not
-        been set yet - then the older turn parked `rm -rf`, and a "да" the user
-        meant for the newer answer ran it.
-        """
+    def test_a_dangerous_call_never_survives_the_next_message(self):
+        """Старый ход не успевает припарковать `rm -rf`: следующее сообщение
+        его обрывает. Раньше карточка доживала до «да», сказанного уже про
+        другой ответ."""
         class SlowProvider(FakeProvider):
             def __init__(self):
                 super().__init__()
@@ -511,13 +532,16 @@ class TestTurnLock(FlowTestCase):
 
         async def both():
             with authorized(1):
-                await asyncio.gather(
-                    messages.handle_message(FakeUpdate(first), context),
-                    messages.handle_message(FakeUpdate(second), context),
+                started = asyncio.create_task(
+                    messages.handle_message(FakeUpdate(first), context)
                 )
+                await asyncio.sleep(0.01)
+                await messages.handle_message(FakeUpdate(second), context)
+                with contextlib.suppress(asyncio.CancelledError):
+                    await started
 
         asyncio.run(both())
 
-        self.assertIn("rm -rf /tmp/x", first.replies[0])
-        self.assertEqual(second.replies, ["ответ"])
+        self.assertEqual(first.replies, [], "карточка с rm -rf всё-таки уехала")
+        self.assertIn("ответ", second.replies)
         self.assertIsNone(state.peek_pending(context, 1))

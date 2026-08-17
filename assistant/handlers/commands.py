@@ -70,17 +70,21 @@ def limits_line(context) -> str:
     return f"• Лимит исчерпан: {', '.join(waiting)}\n" if waiting else ""
 
 
+CANCELLED = 'Прервано.'
+NOTHING_TO_CANCEL = 'Нечего прерывать.'
+
+
 def cancel_turn(context, chat_id: int, user_id: int) -> str:
     """Interrupts a turn in flight - a model call can take a minute and a half."""
     state.take_pending(context, user_id)
     task = state.take_task(context, chat_id, user_id)
 
     if task is None or task.done():
-        return 'Нечего прерывать.'
+        return NOTHING_TO_CANCEL
 
     task.cancel()
     logger.info('User %s cancelled their turn', user_id)
-    return 'Прервано.'
+    return CANCELLED
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
